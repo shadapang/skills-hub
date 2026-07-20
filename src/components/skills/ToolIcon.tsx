@@ -83,6 +83,7 @@ const fallbackColorByToolKey: Record<string, string> = {
   pochi: '#ff6b6b',
   adal: '#0f766e',
   droid: '#6366f1',
+  opensquilla: '#6366f1',
 }
 
 const getInitials = (label: string) =>

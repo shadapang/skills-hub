@@ -927,3 +927,5 @@ fn detect_link(path: &Path) -> (bool, Option<PathBuf>) {
 #[cfg(test)]
 #[path = "../tests/tool_adapters.rs"]
 mod tests;
+
+pub mod opensquilla;
