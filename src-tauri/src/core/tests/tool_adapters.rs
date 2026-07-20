@@ -344,3 +344,15 @@ fn scan_tool_dir_skips_app_support_path() {
     let out = scan_tool_dir(&tool, &root).unwrap();
     assert!(out.is_empty());
 }
+
+#[test]
+fn opensquilla_adapter_is_registered_and_wired() {
+    let adapter = adapter_by_key("opensquilla").expect("opensquilla adapter should be registered");
+    assert_eq!(adapter.id, ToolId::OpenSquilla);
+    assert_eq!(adapter.display_name, "OpenSquilla");
+    // Global skills dir + detect dir align with OpenSquilla's home layout.
+    assert_eq!(adapter.relative_skills_dir, ".opensquilla/skills");
+    assert_eq!(adapter.relative_detect_dir, ".opensquilla");
+    // Project-scoped skills are shared via the .agents/skills directory.
+    assert_eq!(project_relative_skills_dir(&adapter), ".agents/skills");
+}
