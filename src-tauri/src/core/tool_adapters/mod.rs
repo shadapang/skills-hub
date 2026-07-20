@@ -56,6 +56,7 @@ pub enum ToolId {
     Windsurf,
     Moltbot,
     HermesAgent,
+    OpenSquilla,
 }
 
 impl ToolId {
@@ -107,6 +108,7 @@ impl ToolId {
             ToolId::Windsurf => "windsurf",
             ToolId::Moltbot => "moltbot",
             ToolId::HermesAgent => "hermes_agent",
+            ToolId::OpenSquilla => "opensquilla",
         }
     }
 }
@@ -757,6 +759,13 @@ pub fn default_tool_adapters() -> Vec<ToolAdapter> {
             relative_skills_dir: ".hermes/skills",
             relative_detect_dir: ".hermes",
         },
+        ToolAdapter {
+            id: ToolId::OpenSquilla,
+            display_name: "OpenSquilla",
+            // OpenSquilla managed skills dir: ~/.opensquilla/skills (default_opensquilla_home() / "skills").
+            relative_skills_dir: ".opensquilla/skills",
+            relative_detect_dir: ".opensquilla",
+        },
     ]
 }
 
@@ -843,6 +852,7 @@ pub fn project_relative_skills_dir(adapter: &ToolAdapter) -> &'static str {
         | ToolId::Clawdbot
         | ToolId::Moltbot
         | ToolId::HermesAgent => adapter.relative_skills_dir,
+        ToolId::OpenSquilla => ".agents/skills",
     }
 }
 
