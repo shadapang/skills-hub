@@ -1,3 +1,4 @@
+// AI生成
 import type { CSSProperties } from 'react'
 import ampLogo from '@lobehub/icons-static-svg/icons/amp-color.svg'
 import antigravityLogo from '@lobehub/icons-static-svg/icons/antigravity-color.svg'
@@ -83,6 +84,7 @@ const fallbackColorByToolKey: Record<string, string> = {
   pochi: '#ff6b6b',
   adal: '#0f766e',
   droid: '#6366f1',
+  opensquilla: '#6366f1',
 }
 
 const getInitials = (label: string) =>
