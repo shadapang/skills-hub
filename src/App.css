@@ -4799,3 +4799,60 @@
     flex-direction: column;
   }
 }
+
+/* ── Memory Page (自进化技能中枢 V0.1) ── */
+.memory-page { padding: 24px 32px; max-width: 1100px; }
+.memory-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.memory-header h2 { display: flex; align-items: center; gap: 8px; font-size: 18px; margin: 0; }
+.memory-actions { display: flex; gap: 8px; }
+.memory-actions button, .memory-init-card button {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--border-subtle); background: var(--bg-app); color: var(--text-secondary);
+}
+.memory-actions button:hover, .memory-init-card button:hover { color: var(--accent-primary); border-color: var(--accent-primary); }
+.memory-error { padding: 8px 12px; border-radius: 8px; background: rgba(220, 60, 60, 0.15); color: var(--text-secondary); margin-bottom: 12px; }
+.memory-warning { padding: 8px 12px; border-radius: 8px; background: var(--accent-soft-bg); color: var(--text-secondary); margin-bottom: 12px; }
+.memory-report { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-subtle); color: var(--text-tertiary); margin-bottom: 12px; }
+.memory-init-card { padding: 32px; text-align: center; border: 1px dashed var(--border-subtle); border-radius: 12px; margin-bottom: 16px; }
+.memory-init-card button { margin-top: 12px; }
+.memory-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.memory-pages ul, .memory-diary ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.memory-pages li button {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  padding: 8px 10px; border: none; border-radius: 8px; cursor: pointer;
+  background: transparent; color: var(--text-secondary);
+}
+.memory-pages li button:hover { background: var(--accent-soft-bg); }
+.memory-pages li.editing button { background: var(--accent-soft-bg); color: var(--accent-primary); }
+.memory-pages li button em { margin-left: auto; font-style: normal; color: var(--text-tertiary); }
+.memory-pages li.missing button { opacity: 0.5; }
+.memory-diary-filter input {
+  width: 100%; padding: 6px 10px; border-radius: 8px; margin-top: 8px;
+  border: 1px solid var(--border-subtle); background: var(--bg-app); color: var(--text-secondary);
+}
+.memory-diary li {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 13px;
+}
+.memory-diary-date { color: var(--text-tertiary); }
+.memory-diary-agent { font-weight: 600; }
+.memory-diary-skills { color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-diary-bad { color: #d33; font-weight: 700; }
+.memory-empty { color: var(--text-tertiary); }
+.memory-editor-overlay {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5);
+  display: flex; align-items: center; justify-content: center; z-index: 100;
+}
+.memory-editor { width: 720px; max-width: 90vw; height: 70vh; display: flex; flex-direction: column;
+  background: var(--bg-header); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 16px; }
+.memory-editor-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.memory-editor-head button { margin-left: 8px; padding: 5px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border-subtle); background: var(--bg-app); color: var(--text-secondary);
+  display: inline-flex; align-items: center; gap: 6px; }
+.memory-editor textarea {
+  flex: 1; resize: none; border-radius: 8px; padding: 12px;
+  border: 1px solid var(--border-subtle); background: var(--bg-app); color: var(--text-secondary);
+  font-family: monospace; font-size: 13px; line-height: 1.5;
+}
+.memory-loading { color: var(--text-tertiary); margin-top: 12px; }

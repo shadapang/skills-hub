@@ -6,7 +6,9 @@
 use tauri::State;
 
 use crate::core::central_repo::resolve_central_repo_path;
-use crate::core::memory_store::{self, DiaryEntry, EvaluationReport, MemoryInitReport, MemoryStatus};
+use crate::core::memory_store::{
+    self, DiaryEntry, EvaluationReport, MemoryInitReport, MemoryStatus,
+};
 use crate::core::skill_store::SkillStore;
 
 fn resolve_central(
@@ -23,12 +25,10 @@ pub async fn memory_status(
 ) -> Result<MemoryStatus, String> {
     let central = resolve_central(&app, &store)?;
     let store = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        memory_store::memory_status(&central, &store)
-    })
-    .await
-    .map_err(|e| format!("{e:#}"))?
-    .map_err(|e| format!("{e:#}"))
+    tauri::async_runtime::spawn_blocking(move || memory_store::memory_status(&central, &store))
+        .await
+        .map_err(|e| format!("{e:#}"))?
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -67,10 +67,12 @@ pub async fn memory_write_page(
     content: String,
 ) -> Result<(), String> {
     let central = resolve_central(&app, &store)?;
-    tauri::async_runtime::spawn_blocking(move || memory_store::write_page(&central, &name, &content))
-        .await
-        .map_err(|e| format!("{e:#}"))?
-        .map_err(|e| format!("{e:#}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        memory_store::write_page(&central, &name, &content)
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))?
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// 给无文件系统能力的 Agent 用：按小节追加到日记文件（同 section 先删旧节再追加，幂等）。
@@ -111,9 +113,7 @@ fn diary_append_note_impl(
     let header = if existing.starts_with("---") {
         existing.clone()
     } else {
-        format!(
-            "---\nagent: {agent}\ndate: {date}\nskills_used: []\nproposals_filed: []\n---\n"
-        )
+        format!("---\nagent: {agent}\ndate: {date}\nskills_used: []\nproposals_filed: []\n---\n")
     };
     let body = if existing.starts_with("---") {
         existing
@@ -182,7 +182,7 @@ pub async fn memory_run_evaluation_now(
 ) -> Result<EvaluationReport, String> {
     let central = resolve_central(&app, &store)?;
     tauri::async_runtime::spawn_blocking(move || memory_store::run_daily_evaluation(&central))
-    .await
-    .map_err(|e| format!("{e:#}"))?
-    .map_err(|e| format!("{e:#}"))
+        .await
+        .map_err(|e| format!("{e:#}"))?
+        .map_err(|e| format!("{e:#}"))
 }

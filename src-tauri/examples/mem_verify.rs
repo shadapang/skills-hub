@@ -19,12 +19,7 @@ fn main() {
     println!("工作目录: {}", tmp.display());
 
     let check = |name: &str, ok: bool, detail: &str, failed: &mut usize| {
-        println!(
-            "[{}] {} {}",
-            if ok { "PASS" } else { "FAIL" },
-            name,
-            detail
-        );
+        println!("[{}] {} {}", if ok { "PASS" } else { "FAIL" }, name, detail);
         if !ok {
             *failed += 1;
         }
@@ -78,10 +73,16 @@ fn main() {
     .unwrap();
     std::fs::write(
         ddir.join(format!("claw-{yesterday}.md")),
-        format!("---\nagent: claw\ndate: {yesterday}\nskills_used: []\n---\n## 做了什么\n- 例行同步\n"),
+        format!(
+            "---\nagent: claw\ndate: {yesterday}\nskills_used: []\n---\n## 做了什么\n- 例行同步\n"
+        ),
     )
     .unwrap();
-    std::fs::write(ddir.join("broken-agent.md"), "# 没有 frontmatter 的坏文件\n").unwrap();
+    std::fs::write(
+        ddir.join("broken-agent.md"),
+        "# 没有 frontmatter 的坏文件\n",
+    )
+    .unwrap();
 
     let indexed = rescan_diary(&tmp, &store).unwrap();
     check(
@@ -102,7 +103,10 @@ fn main() {
     check(
         "2c 按 agent 过滤 + skills 解析",
         zc.len() == 1 && zc[0].skills_used == vec!["lark-base", "kc-ops"],
-        &format!("{:?}", zc.iter().map(|e| &e.skills_used).collect::<Vec<_>>()),
+        &format!(
+            "{:?}",
+            zc.iter().map(|e| &e.skills_used).collect::<Vec<_>>()
+        ),
         &mut failed,
     );
 
@@ -147,11 +151,7 @@ fn main() {
     let backups = std::fs::read_dir(backup_dir_path(&tmp))
         .map(|d| {
             d.filter_map(|e| e.ok())
-                .filter(|e| {
-                    e.file_name()
-                        .to_string_lossy()
-                        .starts_with("01-协作风格-")
-                })
+                .filter(|e| e.file_name().to_string_lossy().starts_with("01-协作风格-"))
                 .count()
         })
         .unwrap_or(0);
@@ -183,11 +183,7 @@ fn main() {
 
     // 清理
     let _ = std::fs::remove_dir_all(&tmp);
-    println!(
-        "\n===== 结果：{} 通过 / {} 失败 =====",
-        15 - failed,
-        failed
-    );
+    println!("\n===== 结果：{} 通过 / {} 失败 =====", 15 - failed, failed);
     if failed > 0 {
         std::process::exit(1);
     }

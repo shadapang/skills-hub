@@ -1,13 +1,12 @@
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 /// OpenSquilla Skill Adapter Implementation
 ///
 /// This module provides the OpenSquilla-specific skill management adapter
 /// that integrates with the skills-hub tool adapter system.
-
 use std::path::{Path, PathBuf};
-use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
 
-use crate::core::tool_adapters::{ToolId, ToolAdapter, adapter_by_key};
+use crate::core::tool_adapters::{adapter_by_key, ToolAdapter, ToolId};
 
 /// OpenSquilla-specific skill configuration
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -39,8 +38,8 @@ pub struct OpenSquillaAdapter {
 impl OpenSquillaAdapter {
     /// Create a new OpenSquilla adapter instance
     pub fn new() -> Self {
-        let base_adapter = adapter_by_key("opensquilla")
-            .expect("OpenSquilla adapter should be registered");
+        let base_adapter =
+            adapter_by_key("opensquilla").expect("OpenSquilla adapter should be registered");
 
         Self {
             base_adapter,
@@ -50,8 +49,7 @@ impl OpenSquillaAdapter {
 
     /// Get the global skills directory path
     pub fn global_skills_dir(&self) -> Result<PathBuf> {
-        let home = dirs::home_dir()
-            .context("Failed to resolve home directory")?;
+        let home = dirs::home_dir().context("Failed to resolve home directory")?;
         Ok(home.join(&self.config.global_skills_dir))
     }
 
@@ -63,8 +61,7 @@ impl OpenSquillaAdapter {
     /// Check if OpenSquilla is installed
     pub fn is_installed(&self) -> Result<bool> {
         let detect_path = self.base_adapter.relative_detect_dir;
-        let home = dirs::home_dir()
-            .context("Failed to resolve home directory")?;
+        let home = dirs::home_dir().context("Failed to resolve home directory")?;
         Ok(home.join(detect_path).exists())
     }
 
@@ -79,7 +76,10 @@ impl OpenSquillaAdapter {
     }
 
     /// Scan skills in the project directory
-    pub fn scan_project_skills(&self, project_root: &Path) -> Result<Vec<crate::core::tool_adapters::DetectedSkill>> {
+    pub fn scan_project_skills(
+        &self,
+        project_root: &Path,
+    ) -> Result<Vec<crate::core::tool_adapters::DetectedSkill>> {
         let skills_dir = self.project_skills_dir(project_root)?;
         if !skills_dir.exists() {
             return Ok(Vec::new());
@@ -104,13 +104,22 @@ impl OpenSquillaAdapter {
     }
 
     /// Install a skill to the project directory
-    pub fn install_project_skill(&self, project_root: &Path, skill_name: &str, source_path: &Path) -> Result<PathBuf> {
+    pub fn install_project_skill(
+        &self,
+        project_root: &Path,
+        skill_name: &str,
+        source_path: &Path,
+    ) -> Result<PathBuf> {
         let skills_dir = self.project_skills_dir(project_root)?;
         let target_dir = skills_dir.join(skill_name);
 
         // Create target directory if it doesn't exist
-        std::fs::create_dir_all(&target_dir)
-            .with_context(|| format!("Failed to create project skills directory: {:?}", target_dir))?;
+        std::fs::create_dir_all(&target_dir).with_context(|| {
+            format!(
+                "Failed to create project skills directory: {:?}",
+                target_dir
+            )
+        })?;
 
         // Copy skill files
         copy_directory(source_path, &target_dir)?;

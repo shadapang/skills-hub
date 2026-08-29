@@ -144,7 +144,8 @@ pub fn shift_iso_date(iso: &str, days: i64) -> Option<String> {
     if parts.len() != 3 {
         return None;
     }
-    let (y, m, d) = civil_from_days(days_from_civil(parts[0], parts[1] as u32, parts[2] as u32) + days);
+    let (y, m, d) =
+        civil_from_days(days_from_civil(parts[0], parts[1] as u32, parts[2] as u32) + days);
     Some(format!("{y:04}-{m:02}-{d:02}"))
 }
 
@@ -256,9 +257,18 @@ pub fn memory_init(central: &Path, force: bool) -> Result<MemoryInitReport> {
     }
 
     for (path, tpl) in [
-        (diary_dir(central).join("archive/weekly.md"), weekly_archive_template()),
-        (diary_dir(central).join("archive/monthly.md"), monthly_archive_template()),
-        (config_dir(central).join("agents.txt"), agents_config_template()),
+        (
+            diary_dir(central).join("archive/weekly.md"),
+            weekly_archive_template(),
+        ),
+        (
+            diary_dir(central).join("archive/monthly.md"),
+            monthly_archive_template(),
+        ),
+        (
+            config_dir(central).join("agents.txt"),
+            agents_config_template(),
+        ),
     ] {
         if !path.exists() {
             if let Some(parent) = path.parent() {
@@ -332,8 +342,7 @@ pub fn read_page(central: &Path, name: &str) -> Result<String> {
         bail!("unknown memory page: {name}");
     }
     let path = memory_dir(central).join(format!("{name}.md"));
-    let content = std::fs::read_to_string(&path)
-        .with_context(|| format!("read {:?}", path))?;
+    let content = std::fs::read_to_string(&path).with_context(|| format!("read {:?}", path))?;
     Ok(content)
 }
 
@@ -429,11 +438,7 @@ pub struct DiaryEntry {
     pub header_ok: bool,
 }
 
-pub fn list_diary(
-    store: &SkillStore,
-    agent: Option<&str>,
-    limit: u32,
-) -> Result<Vec<DiaryEntry>> {
+pub fn list_diary(store: &SkillStore, agent: Option<&str>, limit: u32) -> Result<Vec<DiaryEntry>> {
     let conn = open_db(store)?;
     let limit = limit.clamp(1, 500);
     let mut stmt = conn.prepare(
@@ -496,7 +501,12 @@ fn extract_summary(content: &str, max_lines: usize) -> String {
 }
 
 /// 追加一行到 05-短期记忆归档.md 的当月分节表格（节不存在则创建）。
-fn append_short_term_memory(central: &Path, date: &str, agent: &str, summary: &str) -> Result<usize> {
+fn append_short_term_memory(
+    central: &Path,
+    date: &str,
+    agent: &str,
+    summary: &str,
+) -> Result<usize> {
     let path = memory_dir(central).join("05-短期记忆归档.md");
     let content = std::fs::read_to_string(&path).unwrap_or_default();
     let month_header = {
@@ -571,12 +581,25 @@ pub fn run_daily_evaluation(central: &Path) -> Result<EvaluationReport> {
 
     // 收集昨日与今天的日记文件
     let mut targets: Vec<(String, PathBuf)> = Vec::new(); // (agent, path)
-    for entry in WalkDir::new(&ddir).max_depth(1).into_iter().filter_map(|e| e.ok()) {
+    for entry in WalkDir::new(&ddir)
+        .max_depth(1)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
         let path = entry.path();
-        if !path.is_file() || !path.file_name().map(|n| n.to_string_lossy().ends_with(".md")).unwrap_or(false) {
+        if !path.is_file()
+            || !path
+                .file_name()
+                .map(|n| n.to_string_lossy().ends_with(".md"))
+                .unwrap_or(false)
+        {
             continue;
         }
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         if let Some(iso) = extract_date_from_diary_filename(&name) {
             if iso == yesterday || iso == today {
                 let agent = name.trim_end_matches(&format!("-{iso}.md")).to_string();
@@ -716,9 +739,12 @@ pub fn memory_status(central: &Path, store: &SkillStore) -> Result<MemoryStatus>
     }
 
     let conn = open_db(store)?;
-    let diary_count: u32 = conn.query_row("SELECT COUNT(*) FROM diary_entries", [], |r| r.get(0))?;
+    let diary_count: u32 =
+        conn.query_row("SELECT COUNT(*) FROM diary_entries", [], |r| r.get(0))?;
     let agent_count: u32 =
-        conn.query_row("SELECT COUNT(DISTINCT agent) FROM diary_entries", [], |r| r.get(0))?;
+        conn.query_row("SELECT COUNT(DISTINCT agent) FROM diary_entries", [], |r| {
+            r.get(0)
+        })?;
     let last_diary_date: Option<String> = conn
         .query_row(
             "SELECT date FROM diary_entries ORDER BY date DESC LIMIT 1",
@@ -807,7 +833,8 @@ mod tests {
         assert_eq!(ok.agent, "zcode");
         assert_eq!(ok.skills_used, vec!["lark-base", "kc-ops"]);
 
-        let inline = parse_diary_header("---\nagent: claw\ndate: 2026-09-02\nskills_used: []\n---\n");
+        let inline =
+            parse_diary_header("---\nagent: claw\ndate: 2026-09-02\nskills_used: []\n---\n");
         assert!(inline.header_ok);
         assert!(inline.skills_used.is_empty());
 
@@ -884,8 +911,7 @@ mod tests {
             std::fs::read_to_string(memory_dir(&tmp).join("05-短期记忆归档.md")).unwrap();
         assert!(memory05.contains("完成 V0.1 记忆模块"));
         assert!(memory05.contains("（未填写）"));
-        let profile =
-            std::fs::read_to_string(memory_dir(&tmp).join("03-用户画像.md")).unwrap();
+        let profile = std::fs::read_to_string(memory_dir(&tmp).join("03-用户画像.md")).unwrap();
         assert!(profile.contains("### Agent：zcode"));
 
         let missing = missing_diary_agents(&tmp).unwrap();

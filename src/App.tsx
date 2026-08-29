@@ -33,6 +33,7 @@ import ImportModal from './components/skills/modals/ImportModal'
 import NewToolsModal from './components/skills/modals/NewToolsModal'
 import ScopeSyncModal from './components/skills/modals/ScopeSyncModal'
 import SharedDirModal from './components/skills/modals/SharedDirModal'
+import MemoryPage from './components/skills/MemoryPage'
 import SettingsPage from './components/skills/SettingsPage'
 import ToolsPage from './components/skills/ToolsPage'
 import UpdatesPage from './components/skills/UpdatesPage'
@@ -77,7 +78,7 @@ type SkillScopeState = Record<
   }
 >
 
-type ActiveView = 'myskills' | 'explore' | 'detail' | 'settings' | 'manage'
+type ActiveView = 'myskills' | 'explore' | 'detail' | 'settings' | 'manage' | 'memory'
 type ManagementTab = 'tags' | 'tools' | 'updates'
 type UpdaterProxyOptions = { proxy?: string }
 type UpdaterDownloadOptions = DownloadOptions & UpdaterProxyOptions
@@ -3367,6 +3368,11 @@ function App() {
     setActiveView('manage')
   }
 
+  const handleOpenMemory = () => {
+    setShowAddModal(false)
+    setActiveView('memory')
+  }
+
   return (
     <div className={`skills-app${isTauri ? ' is-tauri' : ''}${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       <Toaster
@@ -3397,6 +3403,7 @@ function App() {
         collapsed={sidebarCollapsed}
         onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
         onOpenSettings={handleOpenSettings}
+        onOpenMemory={handleOpenMemory}
         onOpenUpdate={handleOpenUpdate}
         onViewChange={handleViewChange}
         onManagementTabChange={handleManagementTabChange}
@@ -3610,6 +3617,8 @@ function App() {
               )}
             </div>
           </div>
+        ) : activeView === 'memory' ? (
+          <MemoryPage invokeTauri={invokeTauri} t={t} />
         ) : activeView === 'settings' ? (
           <SettingsPage
             isTauri={isTauri}
