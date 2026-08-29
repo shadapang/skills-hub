@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use rusqlite::Connection;
-use serde::Serialize;
 use walkdir::WalkDir;
 
 use super::skill_store::SkillStore;
@@ -140,7 +139,7 @@ pub fn today_iso() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn shift_iso_date(iso: &str, days: i64) -> Option<String> {
+pub fn shift_iso_date(iso: &str, days: i64) -> Option<String> {
     let parts: Vec<i64> = iso.split('-').filter_map(|p| p.parse().ok()).collect();
     if parts.len() != 3 {
         return None;
@@ -189,7 +188,11 @@ pub fn parse_diary_header(content: &str) -> DiaryHeader {
                 "agent" => header.agent = value.trim_matches('"').to_string(),
                 "date" => header.date = value.trim_matches('"').to_string(),
                 "skills_used" => {
-                    if value == "[]" || value.is_empty() {
+                    if value == "[]" {
+                        continue;
+                    }
+                    if value.is_empty() {
+                        in_skills = true;
                         continue;
                     }
                     // 行内数组 [a, b] 或空（列表写在后续行）
@@ -295,7 +298,7 @@ fn backup_existing(central: &Path, path: &Path) -> Result<Option<String>> {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs();
+        .as_millis();
     let backup_name = format!("{stem}-{ts}.md");
     std::fs::copy(path, bdir.join(&backup_name))?;
 
