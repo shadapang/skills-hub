@@ -1,0 +1,892 @@
+//! Memory & diary store — 自进化技能中枢 V0.1（记忆地基）
+//!
+//! 设计文档：知识中心 `00-核心项目/design-skill-evolution-hub.md` + `...-v01-spec.md`
+//! 铁律：Markdown 文件是唯一事实源，SQLite（diary_entries / memory_pages）只是可重建的索引。
+//! 本模块不复用 SkillStore::with_conn（私有），自行打开连接——每次调用独立连接，与现有写入互不冲突。
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use rusqlite::Connection;
+use serde::Serialize;
+use walkdir::WalkDir;
+
+use super::skill_store::SkillStore;
+
+// ── 路径 ─────────────────────────────────────────────────────────────────
+
+pub fn memory_dir(central: &Path) -> PathBuf {
+    central.join("memory")
+}
+pub fn diary_dir(central: &Path) -> PathBuf {
+    central.join("diary")
+}
+fn backup_dir(central: &Path) -> PathBuf {
+    memory_dir(central).join("_backup")
+}
+fn logs_dir(central: &Path) -> PathBuf {
+    memory_dir(central).join("_logs")
+}
+fn config_dir(central: &Path) -> PathBuf {
+    memory_dir(central).join("_config")
+}
+
+pub const MEMORY_PAGE_NAMES: [&str; 9] = [
+    "00-系统维护规则",
+    "01-协作风格",
+    "02-工作手册",
+    "03-用户画像",
+    "04-长期记忆",
+    "05-短期记忆归档",
+    "06-索引",
+    "07-经验提炼",
+    "08-三级归档体系",
+];
+
+// ── 页面模板（预置骨架；只创建不覆盖，幂等） ─────────────────────────────
+
+fn page_template(name: &str) -> String {
+    let generated = "\n<!-- generated-by: skillshub-v0.1 -->\n";
+    let body = match name {
+        "00-系统维护规则" => format!("# 00-记忆系统维护规则\n\n> 记忆系统的维护规范与任务调度。双轨驱动：定时任务（每日评估）+ 手动触发。\n> 任务清单与偏差处理原则见《三级归档体系》与 App 内调度配置。\n\n## 定时任务一览\n\n| 编号 | 任务 | 周期 | 说明 |\n|---|---|---|---|\n| T1 | 日记提醒 | 每日 08:00 | 昨日未写日记的活跃 Agent 在 GUI 提醒 |\n| T2 | 记忆系统每日评估 | 每日 08:30 | 读取昨日日记 → 更新 05-短期记忆归档 / 03-用户画像 |\n| T3~T7 | 周报/月报/蒸馏/防胖/达尔文体检 | V0.2+ | 见 design-skill-evolution-hub.md |\n\n## 偏差处理\n\n| 偏差现象 | 处理方式 |\n|---|---|\n| 模块信息过时 | 手动触发评估，检查任务日志（memory/_logs/） |\n| 内容矛盾 | 以最近时间为准，标注冲突请主人确认 |\n| 页面膨胀 | 手动压缩，旧内容移入归档 |\n"),
+        "01-协作风格" => format!("# 01-协作风格\n\n> 定义 Agent 与主人之间的沟通与协作方式。\n\n## 沟通风格\n\n<!-- TODO：直接/简洁/信息密度/数据驱动等偏好 -->\n\n## 报告格式\n\n<!-- TODO：日报五步结构：做了什么→结果怎么样→卡在哪→需要找谁帮忙→下一步方案 -->\n\n## 决策习惯\n\n<!-- TODO：先查证再回复 / 问题直接指出 / 不确定先问 -->\n\n## 职责边界\n\n<!-- TODO：哪些事项纳入待办；不可逆操作由人决策；不编造数据 -->\n"),
+        "02-工作手册" => format!("# 02-工作手册\n\n> Agent 工作规范与行为准则。\n\n## 开工流程\n\n1. 读 00-系统维护规则\n2. 读 01-协作风格\n3. 读 03-用户画像\n4. 读 04-长期记忆\n5. 开始干活\n\n## 收尾流程（预设提示词）\n\n任务完成后，Agent 必须把下面的内容写入 `diary/<你的名字>-<今天日期>.md`（无则创建，有则追加）：\n\n```\n---\nagent: <你的名字>\ndate: <YYYY-MM-DD>\nskills_used: [<今天用过的技能名>]\nproposals_filed: []\n---\n\n## 做了什么\n## 结果怎么样\n## 卡在哪\n## 需要找谁帮忙\n## 下一步方案\n## 事实变更\n## 经验提炼\n```\n\n要求：文件头 YAML 必填 agent/date；五步结构逐节填写，没有就写\"无\"；经验提炼只写可复用的方法论。\n\n## 错误处理\n\n- 犯错时干脆承认，不过度道歉\n- 工具报错如实说明，给出下一步建议\n"),
+        "03-用户画像" => format!("# 03-用户画像\n\n> 主人身份与关键协作人。\n\n## 基本信息\n\n<!-- TODO：姓名/部门/角色/语言/时区 -->\n\n## 关键协作人\n\n| 姓名 | 角色 | 职责 |\n|---|---|---|\n\n## 关注领域\n\n| 领域 | 优先级 | 说明 |\n|---|---|---|\n"),
+        "04-长期记忆" => format!("# 04-长期记忆\n\n> 跨会话持久保存的重要知识与结论。由每周蒸馏（V0.2 T5）更新，版本号递增。\n\n版本：V0 | 最近蒸馏：无\n\n## 活跃项目状态\n\n<!-- 格式：#### 项目名 → 状态 / 最新进展 / 下一步 -->\n\n## 关键决策记录\n\n| 日期 | 决策内容 | 决策人 |\n|---|---|---|\n"),
+        "05-短期记忆归档" => format!("# 05-短期记忆归档\n\n> 按天记录的日记摘要索引，正文在 diary/ 下。由每日评估（T2）自动追加，按月分节。\n"),
+        "06-索引" => format!("# 06-索引\n\n> 快速检索映射。页面结构变化时由 App 自动重写。\n\n| 想找什么 | 去哪个文件 |\n|---|---|\n| 工作规范 / 收尾提示词 | 02-工作手册 |\n| 主人是谁 / 协作人 | 03-用户画像 |\n| 项目进展 / 决策记录 | 04-长期记忆 |\n| 近期发生了什么 | 05-短期记忆归档 / diary/ |\n| 沟通要求 / 报告格式 | 01-协作风格 |\n| 可复用方法论 | 07-经验提炼 |\n"),
+        "07-经验提炼" => format!("# 07-经验提炼\n\n> 可复用的方法论沉淀。统一三段式：标题 / 摘要 / 正文（背景·方案·效果）。\n\n### 示例条目（可删除）\n\n摘要：示例——按三段式写一条经验。\n\n正文：背景：……。方案：……。效果：……。\n"),
+        "08-三级归档体系" => format!("# 08-三级归档体系\n\n> diary/ 日明细 → archive/weekly.md 周报 → archive/monthly.md 月报。\n\n| 层级 | 文件 | 定位 | 写入方式 |\n|---|---|---|---|\n| 日明细 | diary/<agent>-<date>.md | 原始日志 | 各 Agent 收尾时写 |\n| 周报 | diary/archive/weekly.md | 一年≤52节 | V0.2 T3 每周一提炼 |\n| 月报 | diary/archive/monthly.md | 一年≤12节 | V0.2 T4 每月1日提炼 |\n"),
+        _ => return String::new(),
+    };
+    format!("{body}{generated}")
+}
+
+fn weekly_archive_template() -> String {
+    "# 周报汇总\n\n> 每节一周，由 V0.2 T3 每周一自动提炼。\n".to_string()
+}
+fn monthly_archive_template() -> String {
+    "# 月度总结\n\n> 每节一月，由 V0.2 T4 每月1日自动提炼。\n".to_string()
+}
+fn agents_config_template() -> String {
+    "# 活跃 Agent 名单（一行一个名字），T1 提醒与统计使用\nzcode\nclaw\n".to_string()
+}
+
+// ── 索引 schema（独立于 SkillStore 的表，可随时重建） ────────────────────
+
+pub fn ensure_memory_schema(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS diary_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            agent TEXT NOT NULL,
+            date TEXT NOT NULL,
+            path TEXT NOT NULL UNIQUE,
+            skills_used TEXT NOT NULL DEFAULT '[]',
+            header_ok INTEGER NOT NULL DEFAULT 0,
+            file_mtime INTEGER NOT NULL,
+            indexed_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_diary_agent_date ON diary_entries(agent, date);
+        CREATE TABLE IF NOT EXISTS memory_pages (
+            name TEXT PRIMARY KEY,
+            path TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            file_mtime INTEGER NOT NULL,
+            indexed_at INTEGER NOT NULL
+        );",
+    )?;
+    Ok(())
+}
+
+fn open_db(store: &SkillStore) -> Result<Connection> {
+    let conn = Connection::open(store.db_path())
+        .with_context(|| format!("failed to open db at {:?}", store.db_path()))?;
+    ensure_memory_schema(&conn)?;
+    Ok(conn)
+}
+
+// ── 日期工具（无 chrono 依赖，Howard Hinnant 民用日期算法） ──────────────
+
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as i64;
+    let mp = ((m + 9) % 12) as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+pub fn today_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let (y, m, d) = civil_from_days(secs.div_euclid(86400));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn shift_iso_date(iso: &str, days: i64) -> Option<String> {
+    let parts: Vec<i64> = iso.split('-').filter_map(|p| p.parse().ok()).collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let (y, m, d) = civil_from_days(days_from_civil(parts[0], parts[1] as u32, parts[2] as u32) + days);
+    Some(format!("{y:04}-{m:02}-{d:02}"))
+}
+
+// ── 日记 frontmatter 解析（固定 schema，手写解析避免新增依赖） ────────────
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DiaryHeader {
+    pub agent: String,
+    pub date: String,
+    pub skills_used: Vec<String>,
+    pub header_ok: bool,
+}
+
+pub fn parse_diary_header(content: &str) -> DiaryHeader {
+    let mut header = DiaryHeader {
+        agent: String::new(),
+        date: String::new(),
+        skills_used: Vec::new(),
+        header_ok: false,
+    };
+    let mut lines = content.lines();
+    if lines.next() != Some("---") {
+        return header;
+    }
+    let mut in_skills = false;
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed == "---" {
+            header.header_ok = !header.agent.is_empty() && !header.date.is_empty();
+            return header;
+        }
+        if trimmed.starts_with("- ") && in_skills {
+            header.skills_used.push(trimmed[2..].trim().to_string());
+            continue;
+        }
+        in_skills = false;
+        if let Some((k, v)) = trimmed.split_once(':') {
+            let key = k.trim();
+            let value = v.trim();
+            match key {
+                "agent" => header.agent = value.trim_matches('"').to_string(),
+                "date" => header.date = value.trim_matches('"').to_string(),
+                "skills_used" => {
+                    if value == "[]" || value.is_empty() {
+                        continue;
+                    }
+                    // 行内数组 [a, b] 或空（列表写在后续行）
+                    let inner = value.trim_start_matches('[').trim_end_matches(']').trim();
+                    if inner.is_empty() {
+                        in_skills = true;
+                    } else {
+                        header.skills_used = inner
+                            .split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    header
+}
+
+fn diary_file_stem(agent: &str, date: &str) -> String {
+    format!("{agent}-{date}.md")
+}
+
+// ── 状态 / 初始化 / 页面读写 ─────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct MemoryInitReport {
+    pub created: Vec<String>,
+    pub skipped: Vec<String>,
+    pub backed_up: Vec<String>,
+}
+
+pub fn memory_init(central: &Path, force: bool) -> Result<MemoryInitReport> {
+    let mdir = memory_dir(central);
+    std::fs::create_dir_all(mdir.join("archive"))?;
+    std::fs::create_dir_all(logs_dir(central))?;
+    std::fs::create_dir_all(config_dir(central))?;
+
+    let mut report = MemoryInitReport {
+        created: Vec::new(),
+        skipped: Vec::new(),
+        backed_up: Vec::new(),
+    };
+
+    for name in MEMORY_PAGE_NAMES {
+        let path = mdir.join(format!("{name}.md"));
+        if path.exists() && !force {
+            report.skipped.push(name.to_string());
+            continue;
+        }
+        if path.exists() && force {
+            let backup = backup_existing(central, &path)?;
+            if let Some(b) = backup {
+                report.backed_up.push(b);
+            }
+        }
+        std::fs::write(&path, page_template(name))?;
+        report.created.push(name.to_string());
+    }
+
+    for (path, tpl) in [
+        (diary_dir(central).join("archive/weekly.md"), weekly_archive_template()),
+        (diary_dir(central).join("archive/monthly.md"), monthly_archive_template()),
+        (config_dir(central).join("agents.txt"), agents_config_template()),
+    ] {
+        if !path.exists() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, tpl)?;
+            report.created.push(
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        } else {
+            report.skipped.push(
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+    }
+    Ok(report)
+}
+
+/// 写前备份并轮换（保留最近 5 份）。返回备份文件名。
+fn backup_existing(central: &Path, path: &Path) -> Result<Option<String>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let bdir = backup_dir(central);
+    std::fs::create_dir_all(&bdir)?;
+    let stem = path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let backup_name = format!("{stem}-{ts}.md");
+    std::fs::copy(path, bdir.join(&backup_name))?;
+
+    // 轮换：同前缀备份按修改时间倒序，保留 5 份
+    let mut backups: Vec<PathBuf> = std::fs::read_dir(&bdir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().starts_with(&format!("{stem}-")))
+                .unwrap_or(false)
+        })
+        .collect();
+    backups.sort_by_key(|p| {
+        std::cmp::Reverse(
+            p.metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        )
+    });
+    for old in backups.iter().skip(5) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(Some(backup_name))
+}
+
+pub fn read_page(central: &Path, name: &str) -> Result<String> {
+    if !MEMORY_PAGE_NAMES.contains(&name) {
+        bail!("unknown memory page: {name}");
+    }
+    let path = memory_dir(central).join(format!("{name}.md"));
+    let content = std::fs::read_to_string(&path)
+        .with_context(|| format!("read {:?}", path))?;
+    Ok(content)
+}
+
+pub fn write_page(central: &Path, name: &str, content: &str) -> Result<()> {
+    if !MEMORY_PAGE_NAMES.contains(&name) {
+        bail!("unknown memory page: {name}");
+    }
+    let path = memory_dir(central).join(format!("{name}.md"));
+    if path.exists() {
+        backup_existing(central, &path)?;
+    }
+    let mut f = std::fs::File::create(&path).with_context(|| format!("create {:?}", path))?;
+    f.write_all(content.as_bytes())?;
+    Ok(())
+}
+
+// ── 日记索引（全量重扫，保证 SQLite 可从文件重建） ────────────────────────
+
+pub fn rescan_diary(central: &Path, store: &SkillStore) -> Result<u32> {
+    let ddir = diary_dir(central);
+    std::fs::create_dir_all(&ddir)?;
+    let mut conn = open_db(store)?;
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM diary_entries", [])?;
+
+    let mut indexed = 0u32;
+    for entry in WalkDir::new(&ddir)
+        .max_depth(1)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+        if !file_name.ends_with(".md") {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(central)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let content = match std::fs::read_to_string(path) {
+            Ok(c) => c,
+            Err(err) => {
+                log::warn!("diary rescan skip {file_name}: {err}");
+                continue;
+            }
+        };
+        let header = parse_diary_header(&content);
+        let mtime = path
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        tx.execute(
+            "INSERT OR REPLACE INTO diary_entries
+             (agent, date, path, skills_used, header_ok, file_mtime, indexed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            rusqlite::params![
+                header.agent,
+                header.date,
+                rel,
+                serde_json::to_string(&header.skills_used).unwrap_or_else(|_| "[]".into()),
+                header.header_ok as i64,
+                mtime,
+                now_secs(),
+            ],
+        )?;
+        indexed += 1;
+    }
+    tx.commit()?;
+    Ok(indexed)
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct DiaryEntry {
+    pub agent: String,
+    pub date: String,
+    pub path: String,
+    pub skills_used: Vec<String>,
+    pub header_ok: bool,
+}
+
+pub fn list_diary(
+    store: &SkillStore,
+    agent: Option<&str>,
+    limit: u32,
+) -> Result<Vec<DiaryEntry>> {
+    let conn = open_db(store)?;
+    let limit = limit.clamp(1, 500);
+    let mut stmt = conn.prepare(
+        "SELECT agent, date, path, skills_used, header_ok FROM diary_entries
+         WHERE (?1 IS NULL OR agent = ?1) ORDER BY date DESC, agent DESC LIMIT ?2",
+    )?;
+    let map_row = |row: &rusqlite::Row| -> rusqlite::Result<DiaryEntry> {
+        let skills_json: String = row.get(3)?;
+        Ok(DiaryEntry {
+            agent: row.get(0)?,
+            date: row.get(1)?,
+            path: row.get(2)?,
+            skills_used: serde_json::from_str(&skills_json).unwrap_or_default(),
+            header_ok: row.get::<_, i64>(4)? != 0,
+        })
+    };
+    let entries = stmt
+        .query_map(rusqlite::params![agent, limit], map_row)?
+        .filter_map(|r| r.ok())
+        .collect::<Vec<_>>();
+    Ok(entries)
+}
+
+// ── T2 记忆系统每日评估 ─────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct EvaluationReport {
+    pub date: String,
+    pub diary_files_scanned: usize,
+    pub archive_lines_added: usize,
+    pub profile_agents_added: Vec<String>,
+    pub skipped_reason: Option<String>,
+}
+
+/// 从日记正文提取「做了什么」节的前 `max_lines` 个非空行作为摘要。
+fn extract_summary(content: &str, max_lines: usize) -> String {
+    let mut in_section = false;
+    let mut picked: Vec<String> = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            if in_section {
+                break; // 进入下一节，结束
+            }
+            in_section = trimmed.contains("做了什么");
+            continue;
+        }
+        if in_section && !trimmed.is_empty() && !trimmed.starts_with("---") {
+            picked.push(trimmed.to_string());
+            if picked.len() >= max_lines {
+                break;
+            }
+        }
+    }
+    if picked.is_empty() {
+        "（未填写）".to_string()
+    } else {
+        picked.join("；")
+    }
+}
+
+/// 追加一行到 05-短期记忆归档.md 的当月分节表格（节不存在则创建）。
+fn append_short_term_memory(central: &Path, date: &str, agent: &str, summary: &str) -> Result<usize> {
+    let path = memory_dir(central).join("05-短期记忆归档.md");
+    let content = std::fs::read_to_string(&path).unwrap_or_default();
+    let month_header = {
+        let parts: Vec<&str> = date.split('-').collect();
+        if parts.len() == 2 {
+            format!("## {}年{}月", parts[0], parts[1].trim_start_matches('0'))
+        } else {
+            "## 未分类".to_string()
+        }
+    };
+    let row = format!("| {date} | {agent} | {} |\n", summary.replace('|', "／"));
+
+    if !content.contains(&month_header) {
+        let mut new_content = content.clone();
+        if !new_content.ends_with('\n') && !new_content.is_empty() {
+            new_content.push('\n');
+        }
+        new_content.push_str(&format!(
+            "\n{month_header}\n\n| 日期 | Agent | 摘要 |\n|---|---|---|\n{row}"
+        ));
+        std::fs::write(&path, new_content)?;
+        return Ok(1);
+    }
+
+    // 找到该节表格末尾（节内最后一个表格行之后）插入
+    let mut lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
+    let section_start = lines
+        .iter()
+        .position(|l| l.trim() == month_header)
+        .unwrap_or(lines.len());
+    let mut insert_at = lines.len();
+    for (i, line) in lines.iter().enumerate().skip(section_start) {
+        let t = line.trim();
+        if i > section_start && t.starts_with('#') {
+            insert_at = i;
+            break;
+        }
+        if t.starts_with('|') {
+            insert_at = i + 1;
+        }
+    }
+    lines.insert(insert_at, row.trim_end().to_string());
+    std::fs::write(&path, lines.join("\n") + "\n")?;
+    Ok(1)
+}
+
+/// 03-用户画像 中为新 Agent 追加占位小节。
+fn ensure_profile_agent(central: &Path, agent: &str) -> Result<bool> {
+    let path = memory_dir(central).join("03-用户画像.md");
+    let content = std::fs::read_to_string(&path).unwrap_or_default();
+    if content.contains(&format!("### Agent：{agent}")) {
+        return Ok(false);
+    }
+    let mut new_content = content.clone();
+    if !new_content.ends_with('\n') && !new_content.is_empty() {
+        new_content.push('\n');
+    }
+    new_content.push_str(&format!(
+        "\n### Agent：{agent}\n\n- 首次记录：{}\n- 备注：（T2 自动追加，待补充）\n",
+        today_iso()
+    ));
+    std::fs::write(&path, new_content)?;
+    Ok(true)
+}
+
+/// T2 主流程：汇总昨日以来的日记 → 05 短期归档；新 agent → 03 画像占位；写运行日志。
+pub fn run_daily_evaluation(central: &Path) -> Result<EvaluationReport> {
+    let today = today_iso();
+    let yesterday = shift_iso_date(&today, -1).unwrap_or_else(|| today.clone());
+    let ddir = diary_dir(central);
+    std::fs::create_dir_all(&ddir)?;
+
+    // 收集昨日与今天的日记文件
+    let mut targets: Vec<(String, PathBuf)> = Vec::new(); // (agent, path)
+    for entry in WalkDir::new(&ddir).max_depth(1).into_iter().filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if !path.is_file() || !path.file_name().map(|n| n.to_string_lossy().ends_with(".md")).unwrap_or(false) {
+            continue;
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        if let Some(iso) = extract_date_from_diary_filename(&name) {
+            if iso == yesterday || iso == today {
+                let agent = name.trim_end_matches(&format!("-{iso}.md")).to_string();
+                targets.push((agent, path.to_path_buf()));
+            }
+        }
+    }
+
+    let mut report = EvaluationReport {
+        date: today.clone(),
+        diary_files_scanned: targets.len(),
+        archive_lines_added: 0,
+        profile_agents_added: Vec::new(),
+        skipped_reason: None,
+    };
+    if targets.is_empty() {
+        report.skipped_reason = Some(format!("no diary for {yesterday}..{today}"));
+        write_eval_log(central, &report)?;
+        return Ok(report);
+    }
+
+    // 稳定顺序：按 agent 名
+    targets.sort();
+    for (agent, path) in &targets {
+        let content = std::fs::read_to_string(path).unwrap_or_default();
+        let summary = extract_summary(&content, 3);
+        // 取文件内日期，缺省用昨天
+        let file_date = extract_date_from_diary_filename(
+            &path.file_name().unwrap_or_default().to_string_lossy(),
+        )
+        .unwrap_or_else(|| yesterday.clone());
+        report.archive_lines_added +=
+            append_short_term_memory(central, &file_date, agent, &summary)?;
+        if ensure_profile_agent(central, agent)? {
+            report.profile_agents_added.push(agent.clone());
+        }
+    }
+
+    write_eval_log(central, &report)?;
+    Ok(report)
+}
+
+fn extract_date_from_diary_filename(file_name: &str) -> Option<String> {
+    // <agent>-YYYY-MM-DD.md
+    let stem = file_name.strip_suffix(".md")?;
+    let date_start = stem.len().checked_sub(10)?;
+    let candidate = &stem[date_start..];
+    if candidate.len() == 10
+        && candidate.as_bytes()[4] == b'-'
+        && candidate.as_bytes()[7] == b'-'
+        && candidate.chars().all(|c| c.is_ascii_digit() || c == '-')
+    {
+        Some(candidate.to_string())
+    } else {
+        None
+    }
+}
+
+fn write_eval_log(central: &Path, report: &EvaluationReport) -> Result<()> {
+    let dir = logs_dir(central);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("T2-{}.md", report.date));
+    let body = format!(
+        "# T2 每日评估 {}\n\n- 扫描日记文件：{}\n- 归档新增行：{}\n- 画像新增 Agent：{}\n- 跳过原因：{}\n",
+        report.date,
+        report.diary_files_scanned,
+        report.archive_lines_added,
+        if report.profile_agents_added.is_empty() {
+            "无".to_string()
+        } else {
+            report.profile_agents_added.join("、")
+        },
+        report.skipped_reason.clone().unwrap_or_else(|| "无".to_string()),
+    );
+    std::fs::write(path, body)?;
+    Ok(())
+}
+
+// ── T1 提醒数据 ────────────────────────────────────────────────────────
+
+/// 昨日未写日记的活跃 Agent 名单（名单来自 memory/_config/agents.txt）。
+pub fn missing_diary_agents(central: &Path) -> Result<Vec<String>> {
+    let cfg = config_dir(central).join("agents.txt");
+    let content = std::fs::read_to_string(&cfg).unwrap_or_default();
+    let yesterday = shift_iso_date(&today_iso(), -1).unwrap_or_default();
+    let ddir = diary_dir(central);
+    let mut missing = Vec::new();
+    for line in content.lines() {
+        let agent = line.trim();
+        if agent.is_empty() || agent.starts_with('#') {
+            continue;
+        }
+        let path = ddir.join(diary_file_stem(agent, &yesterday));
+        if !path.exists() {
+            missing.push(agent.to_string());
+        }
+    }
+    Ok(missing)
+}
+
+// ── 状态汇总 ───────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Serialize)]
+pub struct MemoryPageInfo {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub exists: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct MemoryStatus {
+    pub initialized: bool,
+    pub pages: Vec<MemoryPageInfo>,
+    pub diary_count: u32,
+    pub agent_count: u32,
+    pub last_diary_date: Option<String>,
+    pub missing_diary_agents: Vec<String>,
+}
+
+pub fn memory_status(central: &Path, store: &SkillStore) -> Result<MemoryStatus> {
+    let mdir = memory_dir(central);
+    let mut pages = Vec::new();
+    let mut initialized = true;
+    for name in MEMORY_PAGE_NAMES {
+        let path = mdir.join(format!("{name}.md"));
+        let exists = path.exists();
+        if !exists {
+            initialized = false;
+        }
+        pages.push(MemoryPageInfo {
+            name: name.to_string(),
+            path: path.to_string_lossy().replace('\\', "/"),
+            size: path.metadata().map(|m| m.len()).unwrap_or(0),
+            exists,
+        });
+    }
+
+    let conn = open_db(store)?;
+    let diary_count: u32 = conn.query_row("SELECT COUNT(*) FROM diary_entries", [], |r| r.get(0))?;
+    let agent_count: u32 =
+        conn.query_row("SELECT COUNT(DISTINCT agent) FROM diary_entries", [], |r| r.get(0))?;
+    let last_diary_date: Option<String> = conn
+        .query_row(
+            "SELECT date FROM diary_entries ORDER BY date DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+
+    Ok(MemoryStatus {
+        initialized,
+        pages,
+        diary_count,
+        agent_count,
+        last_diary_date,
+        missing_diary_agents: missing_diary_agents(central)?,
+    })
+}
+
+// ── 每日调度线程（V0.1：错过的当天不补偿，V0.2 再补） ────────────────────
+
+pub fn schedule_time_from_store(store: &SkillStore) -> String {
+    store
+        .get_setting("memory_schedule_time")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "08:30".to_string())
+}
+
+/// 启动每日调度线程：到点顺序执行 T2（T1 的提醒数据由 GUI 查询 missing_diary_agents 实时得出）。
+pub fn spawn_daily_scheduler(central: PathBuf, store: SkillStore) {
+    std::thread::spawn(move || loop {
+        let schedule = schedule_time_from_store(&store);
+        let sleep_secs = secs_until_today_schedule(&schedule);
+        log::info!("memory scheduler: next run in {sleep_secs}s (schedule={schedule})");
+        std::thread::sleep(std::time::Duration::from_secs(sleep_secs));
+        match run_daily_evaluation(&central) {
+            Ok(report) => log::info!(
+                "memory T2 done: scanned={}, added={}, skipped={:?}",
+                report.diary_files_scanned,
+                report.archive_lines_added,
+                report.skipped_reason
+            ),
+            Err(err) => log::error!("memory T2 failed: {err:#}"),
+        }
+        // 防止同一分钟内重复触发：睡过点
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    });
+}
+
+fn secs_until_today_schedule(hhmm: &str) -> u64 {
+    let mut parts = hhmm.split(':');
+    let h: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(8);
+    let m: u64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(30);
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let secs_of_day = now_secs % 86400;
+    let target = h * 3600 + m * 60;
+    if target > secs_of_day {
+        target - secs_of_day
+    } else {
+        86400 - secs_of_day + target
+    }
+}
+
+// ── 测试 ───────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn date_roundtrip() {
+        assert_eq!(shift_iso_date("2026-09-01", -1).unwrap(), "2026-08-31");
+        assert_eq!(shift_iso_date("2026-03-01", -1).unwrap(), "2026-02-28");
+        assert_eq!(shift_iso_date("2026-01-01", -1).unwrap(), "2025-12-31");
+        assert_eq!(shift_iso_date("2025-12-31", 1).unwrap(), "2026-01-01");
+        assert_eq!(today_iso().len(), 10);
+    }
+
+    #[test]
+    fn diary_header_parsing() {
+        let ok = parse_diary_header("---\nagent: zcode\ndate: 2026-09-02\nskills_used:\n  - lark-base\n  - kc-ops\nproposals_filed: []\n---\n# 正文");
+        assert!(ok.header_ok);
+        assert_eq!(ok.agent, "zcode");
+        assert_eq!(ok.skills_used, vec!["lark-base", "kc-ops"]);
+
+        let inline = parse_diary_header("---\nagent: claw\ndate: 2026-09-02\nskills_used: []\n---\n");
+        assert!(inline.header_ok);
+        assert!(inline.skills_used.is_empty());
+
+        let bad = parse_diary_header("# 没有 frontmatter");
+        assert!(!bad.header_ok);
+    }
+
+    #[test]
+    fn diary_filename_date() {
+        assert_eq!(
+            extract_date_from_diary_filename("zcode-2026-09-02.md"),
+            Some("2026-09-02".to_string())
+        );
+        assert_eq!(extract_date_from_diary_filename("random.md"), None);
+    }
+
+    #[test]
+    fn summary_extraction() {
+        let content = "# 日记\n\n## 做了什么\n- 修复 A\n- 修复 B\n## 卡在哪\n- 无\n";
+        assert_eq!(extract_summary(content, 3), "- 修复 A；- 修复 B");
+        assert_eq!(extract_summary("# 空", 3), "（未填写）");
+    }
+
+    #[test]
+    fn memory_init_idempotent() {
+        let tmp = std::env::temp_dir().join(format!("skillshub-memtest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let r1 = memory_init(&tmp, false).unwrap();
+        assert_eq!(r1.created.len(), 12); // 9 页 + weekly + monthly + agents.txt
+        let r2 = memory_init(&tmp, false).unwrap();
+        assert!(r2.created.is_empty());
+        assert_eq!(r2.skipped.len(), 12);
+        // 删一页补一页
+        std::fs::remove_file(memory_dir(&tmp).join("02-工作手册.md")).unwrap();
+        let r3 = memory_init(&tmp, false).unwrap();
+        assert_eq!(r3.created, vec!["02-工作手册".to_string()]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn t2_evaluation_end_to_end() {
+        let tmp = std::env::temp_dir().join(format!("skillshub-t2test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        memory_init(&tmp, false).unwrap();
+
+        let today = today_iso();
+        let yesterday = shift_iso_date(&today, -1).unwrap();
+        let ddir = diary_dir(&tmp);
+        std::fs::write(
+            ddir.join(format!("zcode-{yesterday}.md")),
+            format!("---\nagent: zcode\ndate: {yesterday}\nskills_used: []\n---\n## 做了什么\n- 完成 V0.1 记忆模块\n## 卡在哪\n- 无\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            ddir.join(format!("claw-{yesterday}.md")),
+            "# 无 frontmatter 的坏文件\n",
+        )
+        .unwrap();
+
+        let db_path = tmp.join("test.db");
+        let store = SkillStore::new(db_path);
+        let indexed = rescan_diary(&tmp, &store).unwrap();
+        assert_eq!(indexed, 2);
+
+        let report = run_daily_evaluation(&tmp).unwrap();
+        assert_eq!(report.diary_files_scanned, 2);
+        assert_eq!(report.archive_lines_added, 2);
+        assert!(report.profile_agents_added.contains(&"zcode".to_string()));
+        assert!(report.profile_agents_added.contains(&"claw".to_string()));
+
+        let memory05 =
+            std::fs::read_to_string(memory_dir(&tmp).join("05-短期记忆归档.md")).unwrap();
+        assert!(memory05.contains("完成 V0.1 记忆模块"));
+        assert!(memory05.contains("（未填写）"));
+        let profile =
+            std::fs::read_to_string(memory_dir(&tmp).join("03-用户画像.md")).unwrap();
+        assert!(profile.contains("### Agent：zcode"));
+
+        let missing = missing_diary_agents(&tmp).unwrap();
+        assert!(missing.is_empty()); // 名单里的 zcode/claw 昨天都写了日记
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
