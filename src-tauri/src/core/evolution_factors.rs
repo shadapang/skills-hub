@@ -476,3 +476,172 @@ pub fn collect_evidence(central: &Path, store: &super::skill_store::SkillStore) 
     }
     Ok(added)
 }
+
+// ── T5 每周蒸馏：因子 Active + 近 7 日日记 + 项目核心资料 → 重建 04-长期记忆 ──
+
+use super::memory_store::diary_dir;
+
+#[derive(Debug, serde::Serialize)]
+pub struct WeeklyDistillReport {
+    pub version: String,
+    pub active_facets: usize,
+    pub diary_rows: usize,
+    pub core_docs: usize,
+}
+
+fn month_label(iso: &str) -> String {
+    let parts: Vec<&str> = iso.split('-').collect();
+    if parts.len() == 3 {
+        format!("{}年{}月", parts[0], parts[1].trim_start_matches('0'))
+    } else {
+        iso.to_string()
+    }
+}
+
+/// T5（每周日 / 手动）：重建 04-长期记忆。
+/// 结构：版本头 + 近 7 日主线（日记）+ 关键决策与铁律（Active veto/identity/goal 因子）
+///     + 技能活跃度（Active tooling）+ 项目核心资料索引（imports 中项目仓库文件）。
+pub fn run_weekly_distill(central: &Path, store: &super::skill_store::SkillStore) -> Result<WeeklyDistillReport> {
+    use super::memory_store::parse_diary_header;
+    let today = super::memory_store::today_iso();
+    let week_ago = super::memory_store::shift_iso_date(&today, -7).unwrap_or_else(|| today.clone());
+
+    // 近 7 日日记行
+    let mut diary_rows: Vec<(String, String, String)> = Vec::new();
+    let ddir = diary_dir(central);
+    if ddir.is_dir() {
+        for entry in WalkDir::new(&ddir).max_depth(1).into_iter().filter_map(|e| e.ok()) {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let Some(iso) = super::memory_store::extract_date_from_diary_filename(&name) else {
+                continue;
+            };
+            if iso < week_ago {
+                continue;
+            }
+            let agent = name.trim_end_matches(&format!("-{iso}.md")).to_string();
+            let content = std::fs::read_to_string(p).unwrap_or_default();
+            diary_rows.push((iso, agent, super::memory_store::extract_summary(&content, 2)));
+        }
+    }
+    diary_rows.sort();
+    diary_rows.reverse(); // 最新在前
+
+    // Active 因子
+    let facets = list_facets(store)?;
+    let active: Vec<&Facet> = facets.iter().filter(|f| f.state == "Active").collect();
+    let veto_identity: Vec<&Facet> = active
+        .iter()
+        .filter(|f| matches!(f.class.as_str(), "veto" | "identity" | "goal"))
+        .map(|f| *f)
+        .collect();
+    let tooling: Vec<&Facet> = active
+        .iter()
+        .filter(|f| f.class == "tooling")
+        .map(|f| *f)
+        .collect();
+
+    // 项目核心资料索引（imports 下 *-proj 代理的文件）
+    let mut core_docs: Vec<String> = Vec::new();
+    let idir = imports_dir(central);
+    for entry in WalkDir::new(&idir).max_depth(3).into_iter().filter_map(|e| e.ok()) {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let rel = p.strip_prefix(&idir).unwrap_or(p).to_string_lossy().replace('\\', "/");
+        if rel.ends_with("MANIFEST.md") {
+            continue;
+        }
+        if let Some(agent_dir) = rel.split('/').next() {
+            if agent_dir.ends_with("-proj") {
+                core_docs.push(rel);
+            }
+        }
+    }
+    core_docs.sort();
+
+    // 版本号递增
+    let path04 = memory_dir(central).join("04-长期记忆.md");
+    let existing = std::fs::read_to_string(&path04).unwrap_or_default();
+    let prev_version = existing
+        .lines()
+        .find(|l| l.trim_start().starts_with("版本：V"))
+        .and_then(|l| {
+            l.trim_start()
+                .trim_start_matches("版本：V")
+                .trim_end_matches(|c: char| !c.is_ascii_digit())
+                .parse::<u32>()
+                .ok()
+        })
+        .unwrap_or(0);
+
+    let mut doc = format!(
+        "# 04-长期记忆\n\n> 跨会话持久保存的重要知识与结论。由每周蒸馏（T5）自动重建：近 7 日主线 + Active 因子 + 项目核心资料索引。\n\n版本：V{} | 最近蒸馏：{today}\n",
+        prev_version + 1
+    );
+
+    doc.push_str(&format!("\n## 近 7 日主线（{week_ago} ~ {today}）\n\n"));
+    if diary_rows.is_empty() {
+        doc.push_str("（本周无日记）\n");
+    } else {
+        doc.push_str("| 日期 | Agent | 摘要 |\n|---|---|---|\n");
+        for (iso, agent, summary) in &diary_rows {
+            doc.push_str(&format!(
+                "| {iso} | {agent} | {} |\n",
+                summary.replace('|', "／")
+            ));
+        }
+    }
+
+    doc.push_str("\n## 关键决策与铁律（Active 因子）\n\n");
+    if veto_identity.is_empty() {
+        doc.push_str("（暂无 Active 的 veto/identity/goal 因子）\n");
+    } else {
+        doc.push_str("| 类别 | key | 内容 | 稳定度 |\n|---|---|---|---|\n");
+        for f in &veto_identity {
+            doc.push_str(&format!(
+                "| {} | {} | {} | {:.2} |\n",
+                f.class,
+                f.key,
+                f.value.replace('|', "／"),
+                f.score
+            ));
+        }
+    }
+
+    doc.push_str("\n## 技能活跃度（Active tooling）\n\n");
+    if tooling.is_empty() {
+        doc.push_str("（暂无 Active 技能因子）\n");
+    } else {
+        doc.push_str(&format!(
+            "{}\n",
+            tooling.iter().map(|f| f.key.as_str()).collect::<Vec<_>>().join("、")
+        ));
+    }
+
+    doc.push_str("\n## 项目核心资料索引\n\n");
+    if core_docs.is_empty() {
+        doc.push_str("（无）\n");
+    } else {
+        doc.push_str(&format!(
+            "项目仓库根级宪法文件（AGENTS/CLAUDE/MEMORY/RULES/ARCHITECTURE 等）已集中至 imports，共 {} 份：\n\n",
+            core_docs.len()
+        ));
+        for rel in &core_docs {
+            doc.push_str(&format!("- `{rel}`\n"));
+        }
+    }
+
+    std::fs::write(&path04, doc)?;
+
+    Ok(WeeklyDistillReport {
+        version: format!("V{}", prev_version + 1),
+        active_facets: active.len(),
+        diary_rows: diary_rows.len(),
+        core_docs: core_docs.len(),
+    })
+}

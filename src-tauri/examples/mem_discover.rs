@@ -54,6 +54,45 @@ fn main() {
     // ── 1) 既有配置（zcode 项目记忆 / claw 日志）保留合并 ──
     let mut sources: Vec<MemorySource> = load_discovery_config(&central).unwrap_or_default();
 
+    // ── 项目仓库本体：根级核心宪法文件（AGENTS/CLAUDE/MEMORY/RULES/ARCHITECTURE...）──
+    for (name, repo) in [
+        ("shujupingtai-proj", "E:/shujupingtai"),
+        ("daimaku-proj", "E:/daimaku"),
+        ("kc-proj", "E:/Agent知识中心"),
+    ] {
+        let root = PathBuf::from(repo);
+        if !root.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&root) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_file()
+                    && p.extension().map(|x| x == "md").unwrap_or(false)
+                    && p.metadata().map(|m| m.len() <= 512 * 1024).unwrap_or(false)
+                {
+                    files.push(p.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        if files.is_empty() {
+            continue;
+        }
+        let agent = format!("{name}");
+        match sources.iter_mut().find(|s| s.agent == agent) {
+            Some(existing) => existing.files = files,
+            None => sources.push(MemorySource {
+                agent,
+                label: format!("{repo} 根级核心资料"),
+                files,
+                paths: vec![],
+                max_files: 300,
+                max_depth: 3,
+            }),
+        }
+    }
+
     // ── 2) 全机 Agent 工具家目录盘点 ──
     let mut inventoried = 0usize;
     for name in AGENT_HOMES {

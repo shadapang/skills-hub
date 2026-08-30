@@ -130,6 +130,12 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// 星期几（0=周日..6=周六）。1970-01-01 为周四。
+pub fn chrono_weekday() -> u32 {
+    let days = (now_secs().div_euclid(86400) + 4).rem_euclid(7);
+    days as u32
+}
+
 pub fn today_iso() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -474,7 +480,7 @@ pub struct EvaluationReport {
 }
 
 /// 从日记正文提取「做了什么」节的前 `max_lines` 个非空行作为摘要。
-fn extract_summary(content: &str, max_lines: usize) -> String {
+pub fn extract_summary(content: &str, max_lines: usize) -> String {
     let mut in_section = false;
     let mut picked: Vec<String> = Vec::new();
     for line in content.lines() {
@@ -624,7 +630,7 @@ pub fn run_daily_evaluation(central: &Path) -> Result<EvaluationReport> {
     Ok(report)
 }
 
-fn extract_date_from_diary_filename(file_name: &str) -> Option<String> {
+pub fn extract_date_from_diary_filename(file_name: &str) -> Option<String> {
     // <agent>-YYYY-MM-DD.md
     let stem = file_name.strip_suffix(".md")?;
     let date_start = stem.len().checked_sub(10)?;
