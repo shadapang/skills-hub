@@ -6,8 +6,9 @@
 use tauri::State;
 
 use crate::core::central_repo::resolve_central_repo_path;
+use crate::core::luban::{self, PolishReport};
 use crate::core::memory_store::{
-    self, DiaryEntry, EvaluationReport, MemoryInitReport, MemoryStatus,
+    self, DiaryEntry, MemoryInitReport, MemoryStatus,
 };
 use crate::core::skill_store::SkillStore;
 
@@ -196,6 +197,21 @@ pub async fn memory_discover_import(
 ) -> Result<memory_store::DiscoveryReport, String> {
     let central = resolve_central(&app, &store)?;
     tauri::async_runtime::spawn_blocking(move || memory_store::discover_and_import(&central))
+        .await
+        .map_err(|e| format!("{e:#}"))?
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// 鲁班打磨：LLM 重写技能 SKILL.md，棘轮（新分>旧分才写入，备份轮换 5 份）。
+#[tauri::command]
+pub async fn luban_polish_skill(
+    app: tauri::AppHandle,
+    store: State<'_, SkillStore>,
+    skill: String,
+) -> Result<PolishReport, String> {
+    let central = resolve_central(&app, &store)?;
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || luban::polish_real(&central, &store, &skill))
         .await
         .map_err(|e| format!("{e:#}"))?
         .map_err(|e| format!("{e:#}"))

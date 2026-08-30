@@ -42,6 +42,15 @@ interface ChainReportDto {
   errors: string[]
 }
 
+interface PolishReportDto {
+  skill: string
+  old_score: number
+  new_score: number
+  accepted: boolean
+  backup: string | null
+  reason: string
+}
+
 interface DiscoveryReportDto {
   total_imported: number
   manifest_path: string
@@ -63,6 +72,8 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
   const [diaryAgent, setDiaryAgent] = useState<string>('')
   const [report, setReport] = useState<ChainReportDto | null>(null)
   const [discovery, setDiscovery] = useState<DiscoveryReportDto | null>(null)
+  const [polishSkill, setPolishSkill] = useState('')
+  const [polishReport, setPolishReport] = useState<PolishReportDto | null>(null)
   const [error, setError] = useState('')
 
   const loadStatus = useCallback(async () => {
@@ -129,6 +140,21 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
     }
   }
 
+  const handlePolish = async () => {
+    const name = polishSkill.trim()
+    if (!name) return
+    setBusy('polish')
+    setError('')
+    try {
+      const r = await invokeTauri<PolishReportDto>('luban_polish_skill', { skill: name })
+      setPolishReport(r)
+    } catch (err) {
+      setError(String(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
   const handleOpenPage = async (name: string) => {
     setError('')
     try {
@@ -185,6 +211,16 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
           <button type="button" onClick={handleDiscover} disabled={busy !== ''}>
             <Brain size={14} /> {busy === 'discover' ? t('memory.discovering') : t('memory.discover')}
           </button>
+          <input
+            type="text"
+            placeholder={t('memory.polishSkillPlaceholder')}
+            value={polishSkill}
+            onChange={(event) => setPolishSkill(event.target.value)}
+            style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border-subtle)', background: 'var(--bg-app)', color: 'var(--text-secondary)', width: 200 }}
+          />
+          <button type="button" onClick={handlePolish} disabled={busy !== '' || !polishSkill.trim()}>
+            {busy === 'polish' ? t('memory.polishing') : t('memory.polish')}
+          </button>
         </div>
       </div>
 
@@ -214,6 +250,13 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
             `；${t('memory.factors')} ${report.factors.facets_total}（Active ${report.factors.active}）`}
           {report.darwin_plan && `；${t('memory.darwinPlan')}: ${report.darwin_plan.gene_id}`}
           {report.errors.length > 0 && `；⚠ ${report.errors.join(' / ')}`}
+        </div>
+      )}
+      {polishReport && (
+        <div className="memory-report">
+          {t('memory.polishResult')}: {polishReport.skill} — {polishReport.old_score} →{' '}
+          {polishReport.new_score}（{polishReport.accepted ? t('memory.polishAccepted') : t('memory.polishRejected')}
+          {polishReport.backup ? `，${t('memory.polishBackup')}: ${polishReport.backup}` : ''}）
         </div>
       )}
       {discovery && (
