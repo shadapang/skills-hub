@@ -919,3 +919,224 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
+
+// ── Agent 记忆源发现与导入（复用"自动发现 Agent 工具"思路：配置化源映射 → 集中入库） ──
+
+pub const DISCOVERY_CONFIG_REL: &str = "memory/_config/discovery.json";
+pub const IMPORTS_DIR_REL: &str = "memory/imports";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct MemorySource {
+    pub agent: String,
+    pub label: String,
+    /// 具体目录（不支持通配符；枚举工作交给生成配置的一方）
+    pub paths: Vec<String>,
+    #[serde(default = "default_max_files")]
+    pub max_files: u32,
+}
+
+fn default_max_files() -> u32 {
+    200
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct SourceImportStats {
+    pub agent: String,
+    pub label: String,
+    pub found: u32,
+    pub imported: u32,
+    pub unchanged: u32,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct DiscoveryReport {
+    pub sources: Vec<SourceImportStats>,
+    pub total_imported: u32,
+    pub manifest_path: String,
+}
+
+pub fn discovery_config_path(central: &Path) -> PathBuf {
+    central.join(DISCOVERY_CONFIG_REL)
+}
+
+pub fn imports_dir(central: &Path) -> PathBuf {
+    central.join(IMPORTS_DIR_REL)
+}
+
+/// 读取 discovery 配置；不存在则返回 Err（由调用方决定生成默认配置）。
+pub fn load_discovery_config(central: &Path) -> Result<Vec<MemorySource>> {
+    let path = discovery_config_path(central);
+    let raw = std::fs::read_to_string(&path)
+        .with_context(|| format!("read {:?}", path))?;
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    // 允许 # 注释行（JSON 无注释，这里做行级剔除）
+    let cleaned: String = trimmed
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let cfg: serde_json::Value = serde_json::from_str(&cleaned)
+        .with_context(|| format!("parse {:?}", path))?;
+    let sources = cfg
+        .get("sources")
+        .cloned()
+        .unwrap_or(serde_json::Value::Array(vec![]));
+    serde_json::from_value(sources).with_context(|| format!("sources in {:?}", path))
+}
+
+fn sanitize_dir_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// 对单个源目录做递归收集（.md 文件，跳过 _backup/_logs/imports），返回 (路径, mtime, size)。
+fn collect_md_files(root: &Path, max_files: u32) -> Vec<(PathBuf, i64, u64)> {
+    let mut out = Vec::new();
+    for entry in WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !matches!(name.as_ref(), "_backup" | "_logs" | "imports" | "node_modules" | ".git")
+        })
+        .filter_map(|e| e.ok())
+    {
+        let p = entry.path();
+        if !p.is_file() || !p.extension().map(|x| x == "md").unwrap_or(false) {
+            continue;
+        }
+        let meta = match p.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if meta.len() > 512 * 1024 {
+            continue;
+        }
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        out.push((p.to_path_buf(), mtime, meta.len()));
+        if out.len() >= max_files as usize {
+            break;
+        }
+    }
+    out.sort();
+    out
+}
+
+/// 执行发现与导入：把各源目录的 .md 集中复制到 memory/imports/<agent>/<源目录名>/。
+/// 未变化的文件（同 size 同 mtime）跳过；结束后重写 MANIFEST.md。
+pub fn discover_and_import(central: &Path) -> Result<DiscoveryReport> {
+    let sources = load_discovery_config(central)?;
+    let idir = imports_dir(central);
+    std::fs::create_dir_all(&idir)?;
+
+    let mut report = DiscoveryReport {
+        sources: Vec::new(),
+        total_imported: 0,
+        manifest_path: idir.join("MANIFEST.md").to_string_lossy().replace('\\', "/"),
+    };
+    let meta_path = idir.join(".import-meta.json");
+    let mut meta_map: std::collections::HashMap<String, (u64, i64)> =
+        std::fs::read_to_string(&meta_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+    let mut manifest = String::from("# 记忆源导入清单\n\n> 由「发现并导入」生成。源映射配置：memory/_config/discovery.json\n\n");
+
+    for src in &sources {
+        let mut stats = SourceImportStats {
+            agent: src.agent.clone(),
+            label: src.label.clone(),
+            found: 0,
+            imported: 0,
+            unchanged: 0,
+        };
+        manifest.push_str(&format!("\n## {}（{}）\n\n", src.agent, src.label));
+        for path_str in &src.paths {
+            let root = PathBuf::from(path_str);
+            if !root.is_dir() {
+                manifest.push_str(&format!("- ⚠️ 源目录不存在：`{path_str}`\n"));
+                continue;
+            }
+            // 源目录去重名：<末级目录名>，冲突加序号
+            let dir_label = sanitize_dir_name(
+                &root.file_name().unwrap_or_default().to_string_lossy(),
+            );
+            let mut dest_base = idir.join(&src.agent).join(&dir_label);
+            let mut suffix = 2;
+            while dest_base.exists() && dest_base != idir.join(&src.agent).join(&dir_label) {
+                // 同名但可能属于不同源路径：用内容无关的序号避让
+                let probe = idir.join(&src.agent).join(format!("{dir_label}-{suffix}"));
+                if !probe.exists() {
+                    dest_base = probe;
+                    break;
+                }
+                suffix += 1;
+            }
+            // 上面的避让逻辑在目录已存在（重复导入）时应复用原目录：
+            // 规则：若已存在同名目录且其中有同结构文件，视为同一源，直接复用。
+            let simple = idir.join(&src.agent).join(&dir_label);
+            dest_base = if simple.exists() { simple } else { dest_base };
+            std::fs::create_dir_all(&dest_base)?;
+
+            let files = collect_md_files(&root, src.max_files);
+            manifest.push_str(&format!(
+                "\n### 源：`{path_str}`（{} 个文件）\n\n",
+                files.len()
+            ));
+            for (src_path, mtime, size) in files {
+                stats.found += 1;
+                let rel = src_path
+                    .strip_prefix(&root)
+                    .unwrap_or(&src_path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let dest = dest_base.join(&rel);
+                let dest_key = format!(
+                    "{}/{}",
+                    src.agent,
+                    dest.strip_prefix(&idir).unwrap_or(&dest).to_string_lossy().replace('\\', "/")
+                );
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let unchanged = meta_map
+                    .get(&dest_key)
+                    .map(|(m, t)| *m == size && *t == mtime)
+                    .unwrap_or(false);
+                if unchanged {
+                    stats.unchanged += 1;
+                    continue;
+                }
+                std::fs::copy(&src_path, &dest)?;
+                meta_map.insert(dest_key, (size, mtime));
+                stats.imported += 1;
+                manifest.push_str(&format!("- `{rel}`（{size} B）\n"));
+            }
+        }
+        manifest.push_str(&format!(
+            "\n小计：发现 {}，新导入 {}，未变化 {}\n",
+            stats.found, stats.imported, stats.unchanged
+        ));
+        report.total_imported += stats.imported;
+        report.sources.push(stats);
+    }
+
+    std::fs::write(
+        &meta_path,
+        serde_json::to_string_pretty(&meta_map).unwrap_or_else(|_| "{}".into()),
+    )?;
+    std::fs::write(idir.join("MANIFEST.md"), manifest)?;
+    Ok(report)
+}
+

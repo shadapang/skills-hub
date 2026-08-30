@@ -1035,16 +1035,32 @@ pub fn list_local_skills(base_path: &Path) -> Result<Vec<LocalSkillCandidate>> {
                         reason: None,
                     });
                 } else {
+                    let is_collection = std::fs::read_dir(&p)
+                        .map(|rd| {
+                            rd.flatten()
+                                .filter(|e| e.path().join("SKILL.md").is_file())
+                                .count()
+                        })
+                        .unwrap_or(0)
+                        > 0;
                     out.push(LocalSkillCandidate {
                         name: p
                             .file_name()
                             .unwrap_or_default()
                             .to_string_lossy()
                             .to_string(),
-                        description: None,
+                        description: if is_collection {
+                            Some("技能集合目录（请展开选择具体技能）".to_string())
+                        } else {
+                            None
+                        },
                         subpath: rel,
                         valid: false,
-                        reason: Some("missing_skill_md".to_string()),
+                        reason: Some(if is_collection {
+                            "skill_collection".to_string()
+                        } else {
+                            "missing_skill_md".to_string()
+                        }),
                     });
                 }
             }
@@ -1136,12 +1152,28 @@ pub fn list_local_skills(base_path: &Path) -> Result<Vec<LocalSkillCandidate>> {
                                 reason: None,
                             });
                         } else {
+                            let sub_collection = std::fs::read_dir(&sub_p)
+                                .map(|rd| {
+                                    rd.flatten()
+                                        .filter(|e| e.path().join("SKILL.md").is_file())
+                                        .count()
+                                })
+                                .unwrap_or(0)
+                                > 0;
                             out.push(LocalSkillCandidate {
                                 name: sub_entry.file_name().to_string_lossy().to_string(),
-                                description: None,
+                                description: if sub_collection {
+                                    Some("技能集合目录（请展开选择具体技能）".to_string())
+                                } else {
+                                    None
+                                },
                                 subpath: sub_rel,
                                 valid: false,
-                                reason: Some("missing_skill_md".to_string()),
+                                reason: Some(if sub_collection {
+                                    "skill_collection".to_string()
+                                } else {
+                                    "missing_skill_md".to_string()
+                                }),
                             });
                         }
                     }
@@ -1283,6 +1315,18 @@ pub fn install_local_skill_from_selection<R: tauri::Runtime>(
 
     let skill_md = selected_dir.join("SKILL.md");
     if !skill_md.exists() {
+        let collection = std::fs::read_dir(&selected_dir)
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.path().join("SKILL.md").is_file())
+                    .count()
+            })
+            .unwrap_or(0);
+        if collection > 0 {
+            anyhow::bail!(
+                "SKILL_COLLECTION|该目录是技能集合（含 {collection} 个子技能），请展开后选择具体技能导入"
+            );
+        }
         anyhow::bail!("SKILL_INVALID|missing_skill_md");
     }
     let (parsed_name, _desc) = parse_skill_md_with_reason(&skill_md)
