@@ -174,14 +174,28 @@ pub async fn diary_rescan(
         .map_err(|e| format!("{e:#}"))
 }
 
-/// 手动触发 T2 每日评估（验收测试与排障用）。
+/// 手动触发每日全链（T2 归档 → 因子重建 → 达尔文扫描；验收测试与排障用）。
 #[tauri::command]
 pub async fn memory_run_evaluation_now(
     app: tauri::AppHandle,
     store: State<'_, SkillStore>,
-) -> Result<EvaluationReport, String> {
+) -> Result<memory_store::DailyChainReport, String> {
     let central = resolve_central(&app, &store)?;
-    tauri::async_runtime::spawn_blocking(move || memory_store::run_daily_evaluation(&central))
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || memory_store::run_daily_chain(&central, &store))
+        .await
+        .map_err(|e| format!("{e:#}"))?
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// 手动触发记忆源发现导入（把各 Agent 工具的记忆/核心资料集中到 imports/）。
+#[tauri::command]
+pub async fn memory_discover_import(
+    app: tauri::AppHandle,
+    store: State<'_, SkillStore>,
+) -> Result<memory_store::DiscoveryReport, String> {
+    let central = resolve_central(&app, &store)?;
+    tauri::async_runtime::spawn_blocking(move || memory_store::discover_and_import(&central))
         .await
         .map_err(|e| format!("{e:#}"))?
         .map_err(|e| format!("{e:#}"))

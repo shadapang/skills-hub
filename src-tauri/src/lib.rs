@@ -178,6 +178,7 @@ pub fn run() {
             commands::memory::diary_list,
             commands::memory::diary_rescan,
             commands::memory::memory_run_evaluation_now,
+            commands::memory::memory_discover_import,
             commands::cancel_current_operation
         ])
         .on_window_event(|window, event| {

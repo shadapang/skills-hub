@@ -35,6 +35,19 @@ interface EvaluationReportDto {
   skipped_reason: string | null
 }
 
+interface ChainReportDto {
+  t2: EvaluationReportDto
+  factors: { evidence_rows: number; facets_total: number; active: number; provisional: number; forgotten: number } | null
+  darwin_plan: { gene_id: string; plan_path: string } | null
+  errors: string[]
+}
+
+interface DiscoveryReportDto {
+  total_imported: number
+  manifest_path: string
+  sources: { agent: string; found: number; imported: number; unchanged: number }[]
+}
+
 interface MemoryPageProps {
   invokeTauri: InvokeTauri
   t: (key: string) => string
@@ -48,7 +61,8 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
   const [editContent, setEditContent] = useState('')
   const [diary, setDiary] = useState<DiaryEntry[]>([])
   const [diaryAgent, setDiaryAgent] = useState<string>('')
-  const [report, setReport] = useState<EvaluationReportDto | null>(null)
+  const [report, setReport] = useState<ChainReportDto | null>(null)
+  const [discovery, setDiscovery] = useState<DiscoveryReportDto | null>(null)
   const [error, setError] = useState('')
 
   const loadStatus = useCallback(async () => {
@@ -91,8 +105,22 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
     setBusy('eval')
     setError('')
     try {
-      const r = await invokeTauri<EvaluationReportDto>('memory_run_evaluation_now')
+      const r = await invokeTauri<ChainReportDto>('memory_run_evaluation_now')
       setReport(r)
+      await loadStatus()
+    } catch (err) {
+      setError(String(err))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const handleDiscover = async () => {
+    setBusy('discover')
+    setError('')
+    try {
+      const r = await invokeTauri<DiscoveryReportDto>('memory_discover_import')
+      setDiscovery(r)
       await loadStatus()
     } catch (err) {
       setError(String(err))
@@ -154,6 +182,9 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
           <button type="button" onClick={handleRescan} disabled={busy !== ''}>
             <RefreshCw size={14} /> {t('memory.rescan')}
           </button>
+          <button type="button" onClick={handleDiscover} disabled={busy !== ''}>
+            <Brain size={14} /> {busy === 'discover' ? t('memory.discovering') : t('memory.discover')}
+          </button>
         </div>
       </div>
 
@@ -176,9 +207,19 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
 
       {report && (
         <div className="memory-report">
-          {t('memory.lastEvaluation')} {report.date} — {t('memory.scanned')}{' '}
-          {report.diary_files_scanned}，{t('memory.added')} {report.archive_lines_added}
-          {report.skipped_reason ? `（${report.skipped_reason}）` : ''}
+          {t('memory.lastEvaluation')} {report.t2.date} — {t('memory.scanned')}{' '}
+          {report.t2.diary_files_scanned}，{t('memory.added')} {report.t2.archive_lines_added}
+          {report.t2.skipped_reason ? `（${report.t2.skipped_reason}）` : ''}
+          {report.factors &&
+            `；${t('memory.factors')} ${report.factors.facets_total}（Active ${report.factors.active}）`}
+          {report.darwin_plan && `；${t('memory.darwinPlan')}: ${report.darwin_plan.gene_id}`}
+          {report.errors.length > 0 && `；⚠ ${report.errors.join(' / ')}`}
+        </div>
+      )}
+      {discovery && (
+        <div className="memory-report">
+          {t('memory.discoverDone')} {discovery.total_imported} —{' '}
+          {discovery.sources.map((s) => `${s.agent}+${s.imported}`).join('、')}
         </div>
       )}
 

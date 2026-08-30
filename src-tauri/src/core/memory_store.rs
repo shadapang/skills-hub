@@ -660,6 +660,55 @@ fn write_eval_log(central: &Path, report: &EvaluationReport) -> Result<()> {
     Ok(())
 }
 
+// ── S3 每日全链：T2 归档 → 因子重建 → 达尔文信号扫描（各段失败不阻断后续） ──
+
+#[derive(Debug, serde::Serialize)]
+pub struct DailyChainReport {
+    pub t2: EvaluationReport,
+    pub factors: Option<super::evolution_factors::RebuildReport>,
+    pub darwin_plan: Option<super::darwin_engine::PlanReport>,
+    pub errors: Vec<String>,
+}
+
+pub fn run_daily_chain(
+    central: &Path,
+    store: &super::skill_store::SkillStore,
+) -> Result<DailyChainReport> {
+    let mut errors = Vec::new();
+
+    let t2 = match run_daily_evaluation(central) {
+        Ok(r) => r,
+        Err(err) => {
+            errors.push(format!("T2: {err:#}"));
+            EvaluationReport {
+                date: today_iso(),
+                diary_files_scanned: 0,
+                archive_lines_added: 0,
+                profile_agents_added: vec![],
+                skipped_reason: Some("failed".into()),
+            }
+        }
+    };
+
+    let factors = match super::evolution_factors::rebuild(central, store) {
+        Ok(r) => Some(r),
+        Err(err) => {
+            errors.push(format!("factors: {err:#}"));
+            None
+        }
+    };
+
+    let darwin_plan = match super::darwin_engine::auto_scan(central, store) {
+        Ok(r) => r,
+        Err(err) => {
+            errors.push(format!("darwin: {err:#}"));
+            None
+        }
+    };
+
+    Ok(DailyChainReport { t2, factors, darwin_plan, errors })
+}
+
 // ── T1 提醒数据 ────────────────────────────────────────────────────────
 
 /// 昨日未写日记的活跃 Agent 名单（名单来自 memory/_config/agents.txt）。
@@ -762,14 +811,15 @@ pub fn spawn_daily_scheduler(central: PathBuf, store: SkillStore) {
         let sleep_secs = secs_until_today_schedule(&schedule);
         log::info!("memory scheduler: next run in {sleep_secs}s (schedule={schedule})");
         std::thread::sleep(std::time::Duration::from_secs(sleep_secs));
-        match run_daily_evaluation(&central) {
-            Ok(report) => log::info!(
-                "memory T2 done: scanned={}, added={}, skipped={:?}",
-                report.diary_files_scanned,
-                report.archive_lines_added,
-                report.skipped_reason
+        match run_daily_chain(&central, &store) {
+            Ok(chain) => log::info!(
+                "memory chain done: t2_scanned={}, t2_rows={}, factors_active={}, darwin_plan={:?}",
+                chain.t2.diary_files_scanned,
+                chain.t2.archive_lines_added,
+                chain.factors.as_ref().map(|f| f.active).unwrap_or(0),
+                chain.darwin_plan.as_ref().map(|p| p.gene_id.clone())
             ),
-            Err(err) => log::error!("memory T2 failed: {err:#}"),
+            Err(err) => log::error!("memory chain failed: {err:#}"),
         }
         // 防止同一分钟内重复触发：睡过点
         std::thread::sleep(std::time::Duration::from_secs(60));

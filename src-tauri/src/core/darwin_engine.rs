@@ -249,3 +249,48 @@ fn now_secs() -> i64 {
 fn chr_bs() -> char {
     char::from(92)
 }
+
+// ── S3 自动扫描：T2 归档后对最新日记语料跑 信号→Gene→干跑 ──
+
+/// 从最近日记（ yesterday+today ）构建语料，扫描信号并干跑最优 Gene。
+/// 无 Gene 或无信号时返回 Ok(None)（静默跳过，不报错）。
+pub fn auto_scan(
+    central: &Path,
+    store: &super::skill_store::SkillStore,
+) -> Result<Option<PlanReport>> {
+    let (genes, _report) = load_genes(central)?;
+    if genes.is_empty() {
+        return Ok(None);
+    }
+    // 语料：最近两天的日记全文 + 05 归档内容
+    let today = super::memory_store::today_iso();
+    let yesterday = super::memory_store::shift_iso_date(&today, -1).unwrap_or_else(|| today.clone());
+    let mut corpus: Vec<String> = Vec::new();
+    let ddir = super::memory_store::diary_dir(central);
+    for iso in [&yesterday, &today] {
+        for entry in std::fs::read_dir(&ddir)?.flatten() {
+            let p = entry.path();
+            let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+            if name.contains(iso) && name.ends_with(".md") {
+                if let Ok(c) = std::fs::read_to_string(&p) {
+                    corpus.push(c);
+                }
+            }
+        }
+    }
+    let m05 = super::memory_store::memory_dir(central).join("05-短期记忆归档.md");
+    if let Ok(c) = std::fs::read_to_string(&m05) {
+        corpus.push(c);
+    }
+    let signals = scan_signals(&corpus, &genes);
+    if signals.is_empty() {
+        return Ok(None);
+    }
+    let selections = select(&genes, &signals);
+    let Some(best) = selections.first() else {
+        return Ok(None);
+    };
+    let gene = genes.iter().find(|g| g.id == best.gene_id).unwrap();
+    let target = central.to_path_buf();
+    dry_run(central, gene, &signals, &target).map(Some)
+}

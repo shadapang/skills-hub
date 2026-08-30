@@ -24,6 +24,11 @@ export const resources = {
         saving: 'Saving…',
         cancel: 'Cancel',
         loading: 'Loading…',
+        discover: 'Discover & Import',
+        discovering: 'Importing…',
+        discoverDone: 'Imported',
+        factors: 'Factors',
+        darwinPlan: 'Darwin plan',
       },
 
       unknown: 'unknown',
@@ -718,6 +723,11 @@ export const resources = {
         saving: '保存中…',
         cancel: '取消',
         loading: '加载中…',
+        discover: '发现并导入',
+        discovering: '导入中…',
+        discoverDone: '已导入',
+        factors: '因子',
+        darwinPlan: '达尔文计划',
       },
 
       unknown: '未知',
