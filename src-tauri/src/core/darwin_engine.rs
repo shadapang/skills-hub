@@ -294,3 +294,161 @@ pub fn auto_scan(
     let target = central.to_path_buf();
     dry_run(central, gene, &signals, &target).map(Some)
 }
+
+// ── V0.3 执行版：repair 类 Gene 的计划执行（净收益门控 + 验证失败回滚） ──
+
+use super::luban;
+
+#[derive(Debug, serde::Serialize)]
+pub struct ExecuteReport {
+    pub gene_id: String,
+    pub target: String,
+    pub executed: bool,
+    pub rolled_back: bool,
+    pub score: Option<u32>,
+    pub reason: String,
+}
+
+fn forbidden_hits(gene: &Gene, target: &Path) -> Vec<String> {
+    let target_norm = target.to_string_lossy().replace(chr_bs(), "/");
+    let mut hits = Vec::new();
+    if let Some(constraints) = &gene.constraints {
+        for fp in &constraints.forbidden_paths {
+            let fp_norm = fp.replace("**", "");
+            let fp_norm = fp_norm.trim_end_matches('/');
+            if !fp_norm.is_empty() && target_norm.contains(fp_norm) {
+                hits.push(fp.clone());
+            }
+        }
+    }
+    hits
+}
+
+/// 执行 repair 类 Gene：目标技能的 SKILL.md 由 LLM 生成/打磨，
+/// 净收益门控（quality_score 棘轮）+ gene.validation 验证 + 失败回滚（恢复原状）。
+/// innovate/optimize 类 V0.3 仍干跑（返回未执行）。
+pub fn execute_plan_with(
+    central: &Path,
+    store: &super::skill_store::SkillStore,
+    gene: &Gene,
+    target: &Path,
+    llm: &dyn Fn(&str) -> Result<String>,
+) -> Result<ExecuteReport> {
+    let target_norm = target.to_string_lossy().replace(chr_bs(), "/");
+    let fail = |rolled_back: bool, reason: String| -> ExecuteReport {
+        ExecuteReport {
+            gene_id: gene.id.clone(),
+            target: target_norm.clone(),
+            executed: false,
+            rolled_back,
+            score: None,
+            reason,
+        }
+    };
+
+    if gene.category != "repair" {
+        return Ok(fail(false, format!("{} 类 Gene V0.3 仅支持干跑", gene.category)));
+    }
+    let hits = forbidden_hits(gene, target);
+    if !hits.is_empty() {
+        audit(central, serde_json::json!({"event":"execute_rejected","gene":gene.id,"target":target_norm,"forbidden":hits,"at":now_secs()}))?;
+        return Ok(fail(false, format!("forbidden_paths 命中：{}", hits.join(", "))));
+    }
+
+    let skill_md = target.join("SKILL.md");
+    let pre_existed = skill_md.exists();
+    let pre_content = if pre_existed {
+        std::fs::read_to_string(&skill_md).unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    // 生成/打磨内容（polish_with 内含棘轮与备份）
+    let polish_report = if pre_existed {
+        super::luban::polish_with(central, target.file_name().unwrap_or_default().to_string_lossy().as_ref(), llm)?
+    } else {
+        // 缺 SKILL.md：LLM 生成骨架（策略步骤作为生成要求）
+        let prompt = format!(
+            "为技能目录 {} 生成完整 SKILL.md。要求：\n{}\n\n只输出完整 SKILL.md（含 YAML frontmatter：name={}, description 20-1024 字符）。",
+            target_norm,
+            gene.strategy.iter().enumerate().map(|(i, st)| format!("{}. {st}", i + 1)).collect::<Vec<_>>().join("\n"),
+            target.file_name().unwrap_or_default().to_string_lossy()
+        );
+        let content = llm(&prompt)?;
+        let new_score = super::luban::quality_score(&content);
+        if new_score == 0 {
+            return Ok(fail(false, format!("LLM 生成内容质量分为 0，放弃写入")));
+        }
+        std::fs::create_dir_all(target)?;
+        std::fs::write(&skill_md, content)?;
+        super::luban::PolishReport {
+            skill: target.file_name().unwrap_or_default().to_string_lossy().to_string(),
+            old_score: 0,
+            new_score,
+            accepted: true,
+            backup: None,
+            reason: "新建 SKILL.md".into(),
+        }
+    };
+
+    // 验证 gene.validation（白名单语义：可识别的检查才执行，未知跳过）
+    let final_content = std::fs::read_to_string(&skill_md).unwrap_or_default();
+    let mut validation_failed: Vec<String> = Vec::new();
+    for v in &gene.validation {
+        let vl = v.to_lowercase();
+        if vl.contains("skill.md") && (vl.contains("存在") || vl.contains("exist")) {
+            if !skill_md.exists() {
+                validation_failed.push(v.clone());
+            }
+        } else if vl.contains("frontmatter") && vl.contains("解析") || vl.contains("pars") {
+            let ok = final_content.starts_with("---")
+                && final_content.lines().take(15).any(|l| l.trim_start().starts_with("name:"));
+            if !ok {
+                validation_failed.push(v.clone());
+            }
+        } else if vl.contains("description") && vl.contains("非空") {
+            let has_desc = final_content.lines().any(|l| {
+                let t = l.trim_start();
+                t.starts_with("description:") && t.len() > "description:".len() + 3
+            });
+            if !has_desc {
+                validation_failed.push(v.clone());
+            }
+        }
+        // 未知验证命令：跳过（白名单外不执行任意命令）
+    }
+
+    if !validation_failed.is_empty() {
+        // 回滚：恢复原内容或删除新建文件
+        if pre_existed {
+            std::fs::write(&skill_md, pre_content)?;
+        } else {
+            let _ = std::fs::remove_file(&skill_md);
+        }
+        audit(central, serde_json::json!({
+            "event":"execute_rolled_back","gene":gene.id,"target":target_norm,
+            "validation_failed":validation_failed,"at":now_secs()
+        }))?;
+        return Ok(ExecuteReport {
+            gene_id: gene.id.clone(),
+            target: target_norm,
+            executed: false,
+            rolled_back: true,
+            score: Some(polish_report.new_score),
+            reason: format!("验证失败回滚：{}", validation_failed.join("、")),
+        });
+    }
+
+    audit(central, serde_json::json!({
+        "event":"execute_ok","gene":gene.id,"target":target_norm,
+        "score":polish_report.new_score,"at":now_secs()
+    }))?;
+    Ok(ExecuteReport {
+        gene_id: gene.id.clone(),
+        target: target_norm,
+        executed: true,
+        rolled_back: false,
+        score: Some(polish_report.new_score),
+        reason: format!("执行成功（{}）", polish_report.reason),
+    })
+}

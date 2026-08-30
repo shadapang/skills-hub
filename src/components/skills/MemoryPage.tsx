@@ -42,6 +42,15 @@ interface ChainReportDto {
   errors: string[]
 }
 
+interface FacetDto {
+  class: string
+  key: string
+  value: string
+  score: number
+  state: string
+  evidence_count: number
+}
+
 interface PolishReportDto {
   skill: string
   old_score: number
@@ -74,6 +83,7 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
   const [discovery, setDiscovery] = useState<DiscoveryReportDto | null>(null)
   const [polishSkill, setPolishSkill] = useState('')
   const [polishReport, setPolishReport] = useState<PolishReportDto | null>(null)
+  const [facets, setFacets] = useState<FacetDto[]>([])
   const [error, setError] = useState('')
 
   const loadStatus = useCallback(async () => {
@@ -87,6 +97,12 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
         limit: 30,
       })
       setDiary(d)
+      try {
+        const f = await invokeTauri<FacetDto[]>('factors_list')
+        setFacets(f)
+      } catch {
+        setFacets([])
+      }
     } catch (err) {
       setError(String(err))
     } finally {
@@ -317,6 +333,43 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
             </ul>
           </section>
         </div>
+      )}
+
+      {facets.length > 0 && (
+        <section className="memory-factors">
+          <h3>
+            {t('memory.factorsTitle')}（{facets.length}）
+          </h3>
+          <table>
+            <thead>
+              <tr>
+                <th>{t('memory.factorClass')}</th>
+                <th>key</th>
+                <th>{t('memory.factorValue')}</th>
+                <th>{t('memory.factorState')}</th>
+                <th>{t('memory.factorScore')}</th>
+                <th>{t('memory.factorEvidence')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {facets.map((f) => (
+                <tr key={f.class + '/' + f.key}>
+                  <td>{f.class}</td>
+                  <td>{f.key}</td>
+                  <td className="memory-factor-value">{f.value}</td>
+                  <td>
+                    <span className={`memory-factor-state state-${f.state.toLowerCase()}`}>{f.state}</span>
+                  </td>
+                  <td>{f.score.toFixed(2)}</td>
+                  <td>{f.evidence_count}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+      {facets.length === 0 && status?.initialized && (
+        <div className="memory-report">{t('memory.noFactors')}</div>
       )}
 
       {editName && (

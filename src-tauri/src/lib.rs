@@ -180,6 +180,8 @@ pub fn run() {
             commands::memory::memory_run_evaluation_now,
             commands::memory::memory_discover_import,
             commands::memory::luban_polish_skill,
+            commands::memory::factors_list,
+            commands::memory::darwin_execute_plan,
             commands::cancel_current_operation
         ])
         .on_window_event(|window, event| {

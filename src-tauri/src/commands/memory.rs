@@ -216,3 +216,45 @@ pub async fn luban_polish_skill(
         .map_err(|e| format!("{e:#}"))?
         .map_err(|e| format!("{e:#}"))
 }
+
+/// 因子列表（GUI 因子视图；Active 优先、按分数降序）。
+#[tauri::command]
+pub async fn factors_list(
+    store: State<'_, SkillStore>,
+) -> Result<Vec<crate::core::evolution_factors::Facet>, String> {
+    crate::core::evolution_factors::list_facets(&store).map_err(|e| format!("{e:#}"))
+}
+
+/// 执行 repair 类 Gene 计划（LLM 生成/打磨 + 棘轮 + 验证回滚）。
+#[tauri::command]
+pub async fn darwin_execute_plan(
+    app: tauri::AppHandle,
+    store: State<'_, SkillStore>,
+    gene_id: String,
+    target: String,
+) -> Result<crate::core::darwin_engine::ExecuteReport, String> {
+    let central = resolve_central(&app, &store)?;
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (genes, _) = crate::core::darwin_engine::load_genes(&central)?;
+        let gene = genes
+            .iter()
+            .find(|g| g.id == gene_id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Gene 不存在: {gene_id}"))?;
+        let cfg = crate::core::luban::load_llm_config(&central)?;
+        let llm = |prompt: &str| -> anyhow::Result<String> {
+            crate::core::luban::chat(&cfg, crate::core::luban::POLISH_SYSTEM_PROMPT, prompt)
+        };
+        crate::core::darwin_engine::execute_plan_with(
+            &central,
+            &store,
+            &gene,
+            std::path::Path::new(&target),
+            &llm,
+        )
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))?
+    .map_err(|e| format!("{e:#}"))
+}

@@ -339,3 +339,28 @@ pub struct RebuildReport {
     pub provisional: usize,
     pub forgotten: usize,
 }
+
+/// 列出全部因子（GUI 因子视图；Active 优先、按分数降序）。
+pub fn list_facets(store: &super::skill_store::SkillStore) -> Result<Vec<Facet>> {
+    let conn = open_db(store)?;
+    let mut stmt = conn.prepare(
+        "SELECT class, key, value, score, state, evidence_count FROM factor_facets
+         ORDER BY CASE state WHEN 'Active' THEN 0 WHEN 'Provisional' THEN 1 WHEN 'Candidate' THEN 2 ELSE 3 END,
+                  score DESC",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(Facet {
+                class: r.get(0)?,
+                key: r.get(1)?,
+                value: r.get(2)?,
+                score: r.get(3)?,
+                state: r.get(4)?,
+                evidence_count: r.get(5)?,
+            })
+        })?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(rows)
+}
+
