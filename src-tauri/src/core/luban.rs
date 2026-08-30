@@ -205,7 +205,30 @@ pub fn quality_score(content: &str) -> u32 {
 
 // ── 鲁班打磨管线 ─────────────────────────────────────────────────────────
 
-pub const POLISH_SYSTEM_PROMPT: &str = "你是鲁班——技能打磨师。给定一个 Agent 技能的 SKILL.md，重写为更高质量的版本。规则：1) 保留并完善 YAML frontmatter（name/description 必填，description 20-1024 字符、含触发场景词）；2) 结构清晰（≥3 个 ## 小节，含使用场景）；3) 补充必要示例（代码块或列表）；4) 总长不超过 400 行；5) 只输出完整的新 SKILL.md 内容，不要解释。";
+/// 打磨提示词资产：`memory/_config/luban-prompt.md`（App 内置鲁班与 Agent 侧 SKILL 共用正本）。
+/// 不存在时自动生成默认资产。
+pub fn polish_system_prompt(central: &Path) -> String {
+    let path = memory_dir(central).join("_config/luban-prompt.md");
+    if !path.exists() {
+        let default = "你是鲁班——技能打磨师。给定一个 Agent 技能的 SKILL.md，重写为更高质量的版本。
+
+规则：
+1. 保留并完善 YAML frontmatter（name/description 必填，description 20-1024 字符、含触发场景词）
+2. 结构清晰（≥3 个 ## 小节，含使用场景/何时用）
+3. 补充必要示例（代码块或列表）
+4. 总长不超过 400 行
+5. 只输出完整的新 SKILL.md 内容，不要解释、不要代码围栏包裹
+";
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, default);
+        return default.to_string();
+    }
+    std::fs::read_to_string(&path).unwrap_or_else(|_| {
+        "你是鲁班——技能打磨师。重写给定的 SKILL.md 为更高质量版本，只输出完整新内容。".to_string()
+    })
+}
 
 #[derive(Debug, serde::Serialize)]
 pub struct PolishReport {
@@ -346,6 +369,7 @@ fn audit_polish(central: &Path, skill: &str, old_score: u32, new_score: u32, acc
 pub fn polish_real(central: &Path, store: &SkillStore, skill_name: &str) -> Result<PolishReport> {
     let _ = store;
     let cfg = load_llm_config(central)?;
-    let llm = |prompt: &str| -> Result<String> { chat(&cfg, POLISH_SYSTEM_PROMPT, prompt) };
+    let system = polish_system_prompt(central);
+    let llm = |prompt: &str| -> Result<String> { chat(&cfg, &system, prompt) };
     polish_with(central, skill_name, &llm)
 }

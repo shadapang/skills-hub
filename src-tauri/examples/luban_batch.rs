@@ -64,6 +64,10 @@ fn main() {
                     println!("（首次请检查 ~/.skillshub/memory/_config/llm.json）");
                     break;
                 }
+                if msg.contains("429") || msg.contains("Rate limit") {
+                    println!("→ 免费端点额度耗尽，本轮提前结束（下次计划任务再试）");
+                    break;
+                }
             }
         }
     }

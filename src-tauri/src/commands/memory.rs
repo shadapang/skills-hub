@@ -243,8 +243,9 @@ pub async fn darwin_execute_plan(
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("Gene 不存在: {gene_id}"))?;
         let cfg = crate::core::luban::load_llm_config(&central)?;
+        let system_prompt = crate::core::luban::polish_system_prompt(&central);
         let llm = |prompt: &str| -> anyhow::Result<String> {
-            crate::core::luban::chat(&cfg, crate::core::luban::POLISH_SYSTEM_PROMPT, prompt)
+            crate::core::luban::chat(&cfg, &system_prompt, prompt)
         };
         crate::core::darwin_engine::execute_plan_with(
             &central,
