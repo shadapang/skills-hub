@@ -24,6 +24,13 @@ pub struct LlmConfig {
     pub temperature: f64,
     #[serde(default = "default_timeout")]
     pub timeout_secs: u64,
+    /// 推理模型（如 MiMo）会先花预算思考，需要宽裕的生成上限
+    #[serde(default = "default_max_tokens")]
+    pub max_tokens: u32,
+}
+
+fn default_max_tokens() -> u32 {
+    8192
 }
 
 fn default_temperature() -> f64 {
@@ -75,6 +82,7 @@ pub fn chat(cfg: &LlmConfig, system: &str, user: &str) -> Result<String> {
     let payload = serde_json::json!({
         "model": cfg.model,
         "temperature": cfg.temperature,
+        "max_tokens": cfg.max_tokens,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user}
@@ -95,10 +103,16 @@ pub fn chat(cfg: &LlmConfig, system: &str, user: &str) -> Result<String> {
         if !status.is_success() {
             bail!("LLM HTTP {}: {}", status, body);
         }
-        let text = body["choices"][0]["message"]["content"]
+        let msg = &body["choices"][0]["message"];
+        let text = msg["content"]
             .as_str()
-            .context("LLM 响应缺少 choices[0].message.content")?
-            .to_string();
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                // 推理模型：内容可能全在 reasoning_content 里
+                msg["reasoning_content"].as_str().map(|s| s.to_string())
+            })
+            .context("LLM 响应缺少内容（content/reasoning_content 均空）")?;
         Ok(text)
     };
     match send() {
