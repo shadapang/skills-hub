@@ -154,7 +154,15 @@ fn main() {
     let db = std::env::var("APPDATA")
         .map(|d| PathBuf::from(d).join("com.qufei1993.skillshub/skills_hub.db"))
         .unwrap();
-    let report = discover_and_import(&central).expect("discover failed");
+    let mut report = discover_and_import(&central).expect("discover failed");
+    match backfill_diary_from_imports(&central) {
+        Ok(b) => {
+            report.diary_backfilled = b.backfilled;
+            println!("历史回填: 扫描 {} → 回填 {} 条日记（已存在跳过 {}）", b.scanned, b.backfilled, b.skipped_exists);
+            for (agent, n) in &b.per_agent { println!("  [{agent}] +{n}"); }
+        }
+        Err(e) => println!("回填失败: {e:#}"),
+    }
     println!(
         "\n===== 收集完成：新导入 {} 个文件 → {} =====",
         report.total_imported, report.manifest_path

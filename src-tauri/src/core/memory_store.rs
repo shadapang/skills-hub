@@ -1008,6 +1008,7 @@ pub struct DiscoveryReport {
     pub sources: Vec<SourceImportStats>,
     pub total_imported: u32,
     pub manifest_path: String,
+    pub diary_backfilled: u32,
 }
 
 pub fn discovery_config_path(central: &Path) -> PathBuf {
@@ -1100,6 +1101,7 @@ pub fn discover_and_import(central: &Path) -> Result<DiscoveryReport> {
         sources: Vec::new(),
         total_imported: 0,
         manifest_path: idir.join("MANIFEST.md").to_string_lossy().replace('\\', "/"),
+        diary_backfilled: 0,
     };
     let meta_path = idir.join(".import-meta.json");
     let mut meta_map: std::collections::HashMap<String, (u64, i64)> =
@@ -1354,4 +1356,108 @@ pub fn imports_inventory(central: &Path, store: &super::skill_store::SkillStore)
     out.sort_by(|a, b| b.latest_mtime.cmp(&a.latest_mtime));
     let _ = store;
     Ok(out)
+}
+
+// ── 历史回填：把 imports 中带日期的历史日志回填为正式 diary 条目 ──
+
+#[derive(Debug, serde::Serialize)]
+pub struct BackfillReport {
+    pub scanned: u32,
+    pub backfilled: u32,
+    pub skipped_exists: u32,
+    pub per_agent: Vec<(String, u32)>,
+}
+
+/// 从 imports/** 提取带 YYYY-MM-DD 日期的 .md 文件 → diary/<agent>-<date>.md。
+/// agent 推断：源目录名去掉 __daily/__memory/__memery 后缀；泛化名（daily/memory）回退顶层目录。
+/// 不覆盖任何已存在的 diary 文件；历史原文全量保留（截断 20KB）。
+pub fn backfill_diary_from_imports(central: &Path) -> Result<BackfillReport> {
+    let idir = imports_dir(central);
+    if !idir.is_dir() {
+        bail!("imports 目录不存在");
+    }
+    let ddir = diary_dir(central);
+    std::fs::create_dir_all(&ddir)?;
+
+    let mut report = BackfillReport {
+        scanned: 0,
+        backfilled: 0,
+        skipped_exists: 0,
+        per_agent: Vec::new(),
+    };
+    let mut per_agent_map: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
+
+    for entry in WalkDir::new(&idir)
+        .max_depth(4)
+        .into_iter()
+        .filter_entry(|e| {
+            let n = e.file_name().to_string_lossy();
+            n != "MANIFEST.md" && n != ".import-meta.json" && n != "core"
+        })
+        .filter_map(|e| e.ok())
+    {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let fname = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        // 只回填"日期开头"的日志命名（2026-08-17.md）——事实文件（audit-2026-08-27.md）
+        // 名中带日期但不是日记，混入会污染 diary
+        if !fname.starts_with("20") || fname.get(4..5) != Some("-") {
+            continue;
+        }
+        let Some(date) = find_date_in_filename(&fname) else {
+            continue;
+        };
+        report.scanned += 1;
+
+        // agent 推断：rel 第二段（源目录名）剥后缀；泛化名回退顶层
+        let rel_full = p.strip_prefix(&idir).unwrap_or(p).to_string_lossy().replace('\\', "/");
+        let mut parts = rel_full.splitn(3, '/');
+        let top = parts.next().unwrap_or("unknown").to_string();
+        let source_dir = parts.next().unwrap_or("").to_string();
+        let stripped = source_dir
+            .split("__")
+            .next()
+            .unwrap_or(&source_dir)
+            .to_string();
+        let generic = ["daily", "memory", "memery", "core", ""].contains(&stripped.as_str());
+        let agent = if generic { top.clone() } else { stripped };
+
+        let dest = ddir.join(format!("{agent}-{date}.md"));
+        if dest.exists() {
+            report.skipped_exists += 1;
+            continue;
+        }
+
+        let mut content = std::fs::read_to_string(p).unwrap_or_default();
+        if content.len() > 20 * 1024 {
+            content = content.chars().take(20 * 1024).collect();
+        }
+
+        let diary = format!(
+            "---\nagent: {agent}\ndate: {date}\nskills_used: []\nproposals_filed: []\n---\n\n{content}\n\n<!-- backfill from imports {rel_full} -->\n"
+        );
+        std::fs::write(&dest, diary)?;
+        report.backfilled += 1;
+        *per_agent_map.entry(agent).or_insert(0) += 1;
+    }
+    report.per_agent = per_agent_map.into_iter().collect();
+    Ok(report)
+}
+
+/// 在文件名任意位置找 YYYY-MM-DD。
+fn find_date_in_filename(fname: &str) -> Option<String> {
+    let bytes = fname.as_bytes();
+    if bytes.len() < 10 {
+        return None;
+    }
+    for i in 0..=(bytes.len() - 10) {
+        let Some(w) = fname.get(i..i + 10) else { continue };
+        let b = w.as_bytes();
+        if b[4] == b'-' && b[7] == b'-' && b.iter().all(|c| c.is_ascii_digit() || *c == b'-') {
+            return Some(w.to_string());
+        }
+    }
+    None
 }
