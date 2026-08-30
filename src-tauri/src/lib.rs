@@ -182,6 +182,7 @@ pub fn run() {
             commands::memory::luban_polish_skill,
             commands::memory::factors_list,
             commands::memory::darwin_execute_plan,
+            commands::memory::memory_imports_inventory,
             commands::cancel_current_operation
         ])
         .on_window_event(|window, event| {

@@ -51,6 +51,21 @@ interface FacetDto {
   evidence_count: number
 }
 
+interface ImportFileInfoDto {
+  rel: string
+  size: number
+  mtime: number
+  origin: string
+}
+
+interface AgentInventoryDto {
+  agent: string
+  file_count: number
+  latest_mtime: number
+  sources: string[]
+  files: ImportFileInfoDto[]
+}
+
 interface PolishReportDto {
   skill: string
   old_score: number
@@ -84,6 +99,9 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
   const [polishSkill, setPolishSkill] = useState('')
   const [polishReport, setPolishReport] = useState<PolishReportDto | null>(null)
   const [facets, setFacets] = useState<FacetDto[]>([])
+  const [inventory, setInventory] = useState<AgentInventoryDto[]>([])
+  const [expandedAgent, setExpandedAgent] = useState<string | null>(null)
+  const [factorClass, setFactorClass] = useState<string>('')
   const [error, setError] = useState('')
 
   const loadStatus = useCallback(async () => {
@@ -102,6 +120,12 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
         setFacets(f)
       } catch {
         setFacets([])
+      }
+      try {
+        const inv = await invokeTauri<AgentInventoryDto[]>('memory_imports_inventory')
+        setInventory(inv)
+      } catch {
+        setInventory([])
       }
     } catch (err) {
       setError(String(err))
@@ -335,41 +359,111 @@ export default function MemoryPage({ invokeTauri, t }: MemoryPageProps) {
         </div>
       )}
 
+      {/* ── 进化因子：按类别分组 + 类别筛选，排版留白 ── */}
       {facets.length > 0 && (
         <section className="memory-factors">
-          <h3>
-            {t('memory.factorsTitle')}（{facets.length}）
-          </h3>
+          <div className="memory-section-head">
+            <h3>
+              {t('memory.factorsTitle')}（{facets.length}）
+            </h3>
+            <div className="memory-factor-filter">
+              <button
+                type="button"
+                className={factorClass === '' ? 'active' : ''}
+                onClick={() => setFactorClass('')}
+              >
+                {t('memory.all')}
+              </button>
+              {Array.from(new Set(facets.map((f) => f.class))).map((cls) => (
+                <button
+                  key={cls}
+                  type="button"
+                  className={factorClass === cls ? 'active' : ''}
+                  onClick={() => setFactorClass(cls)}
+                >
+                  {cls}
+                </button>
+              ))}
+            </div>
+          </div>
           <table>
             <thead>
               <tr>
-                <th>{t('memory.factorClass')}</th>
                 <th>key</th>
-                <th>{t('memory.factorValue')}</th>
+                <th className="col-value">{t('memory.factorValue')}</th>
                 <th>{t('memory.factorState')}</th>
                 <th>{t('memory.factorScore')}</th>
                 <th>{t('memory.factorEvidence')}</th>
               </tr>
             </thead>
             <tbody>
-              {facets.map((f) => (
-                <tr key={f.class + '/' + f.key}>
-                  <td>{f.class}</td>
-                  <td>{f.key}</td>
-                  <td className="memory-factor-value">{f.value}</td>
-                  <td>
-                    <span className={`memory-factor-state state-${f.state.toLowerCase()}`}>{f.state}</span>
-                  </td>
-                  <td>{f.score.toFixed(2)}</td>
-                  <td>{f.evidence_count}</td>
-                </tr>
-              ))}
+              {facets
+                .filter((f) => !factorClass || f.class === factorClass)
+                .map((f) => (
+                  <tr key={f.class + '/' + f.key}>
+                    <td>
+                      <span className="memory-factor-class">{f.class}</span> {f.key}
+                    </td>
+                    <td className="col-value">{f.value}</td>
+                    <td>
+                      <span className={`memory-factor-state state-${f.state.toLowerCase()}`}>{f.state}</span>
+                    </td>
+                    <td>{f.score.toFixed(2)}</td>
+                    <td>{f.evidence_count}</td>
+                  </tr>
+                ))}
             </tbody>
           </table>
         </section>
       )}
       {facets.length === 0 && status?.initialized && (
         <div className="memory-report">{t('memory.noFactors')}</div>
+      )}
+
+      {/* ── 记忆来源：全机 Agent 工具收集视图（哪个 Agent / 什么文件 / 什么时间 / 来自哪） ── */}
+      {inventory.length > 0 && (
+        <section className="memory-sources">
+          <h3>
+            {t('memory.sourcesTitle')}（{t('memory.sourcesFiles')} {inventory.reduce((a, b) => a + b.file_count, 0)}）
+          </h3>
+          <div className="memory-source-cards">
+            {inventory.map((inv) => (
+              <div key={inv.agent} className="memory-source-card">
+                <div className="memory-source-head">
+                  <strong>{inv.agent}</strong>
+                  <span>
+                    {inv.file_count} {t('memory.filesUnit')} · {t('memory.latest')}{' '}
+                    {new Date(inv.latest_mtime * 1000).toLocaleDateString()}
+                  </span>
+                </div>
+                <div className="memory-source-origins">
+                  {inv.sources.map((src) => (
+                    <code key={src}>{src}</code>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExpandedAgent(expandedAgent === inv.agent ? null : inv.agent)}
+                >
+                  {expandedAgent === inv.agent ? t('memory.collapse') : t('memory.expand')}
+                </button>
+                {expandedAgent === inv.agent && (
+                  <ul className="memory-source-files">
+                    {inv.files.map((f) => (
+                      <li key={f.rel}>
+                        <span className="memory-diary-date">
+                          {new Date(f.mtime * 1000).toLocaleDateString()}
+                        </span>
+                        <span title={f.origin}>{f.rel}</span>
+                        <em>{Math.max(1, Math.round(f.size / 1024))} KB</em>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {editName && (

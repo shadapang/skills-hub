@@ -1224,3 +1224,122 @@ pub fn discover_and_import(central: &Path) -> Result<DiscoveryReport> {
     Ok(report)
 }
 
+
+// ── 来源盘点视图：按 Agent 分组展示已收集的记忆/核心资料 ──
+
+#[derive(Debug, serde::Serialize)]
+pub struct ImportFileInfo {
+    pub rel: String,      // imports/<agent>/ 下的相对路径
+    pub size: u64,
+    pub mtime: i64,       // 源文件修改时间（来自旁车 meta，缺失则用文件自身）
+    pub origin: String,   // 源路径（discovery.json 的源目录/文件）
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct AgentInventory {
+    pub agent: String,
+    pub file_count: u32,
+    pub latest_mtime: i64,
+    pub sources: Vec<String>, // 涉及的 discovery 源目录
+    pub files: Vec<ImportFileInfo>,
+}
+
+pub fn imports_inventory(central: &Path, store: &super::skill_store::SkillStore) -> Result<Vec<AgentInventory>> {
+    let idir = imports_dir(central);
+    if !idir.is_dir() {
+        return Ok(vec![]);
+    }
+    // 旁车 meta：dest 相对 idir 的路径 -> (size, mtime)
+    let meta_path = idir.join(".import-meta.json");
+    let meta: std::collections::HashMap<String, (u64, i64)> =
+        std::fs::read_to_string(&meta_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+
+    // discovery 源映射：origin -> agent（用于展示"来自哪个工具目录"）
+    let sources = load_discovery_config(central).unwrap_or_default();
+    let mut origin_agent: Vec<(String, String, String)> = Vec::new(); // (origin路径, agent, label)
+    for s in &sources {
+        for p in &s.paths {
+            origin_agent.push((p.replace('\\', "/"), s.agent.clone(), s.label.clone()));
+        }
+        for f in &s.files {
+            if let Some(parent) = Path::new(f).parent() {
+                origin_agent.push((parent.to_string_lossy().replace('\\', "/"), s.agent.clone(), s.label.clone()));
+            }
+        }
+    }
+
+    let mut agents: std::collections::BTreeMap<String, AgentInventory> = std::collections::BTreeMap::new();
+    for entry in WalkDir::new(&idir)
+        .max_depth(4)
+        .into_iter()
+        .filter_entry(|e| e.file_name() != "MANIFEST.md" && e.file_name() != ".import-meta.json")
+        .filter_map(|e| e.ok())
+    {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let rel_full = p.strip_prefix(&idir).unwrap_or(p).to_string_lossy().replace('\\', "/");
+        let mut parts = rel_full.splitn(2, '/');
+        let agent = parts.next().unwrap_or("").to_string();
+        let rel = parts.next().unwrap_or("").to_string();
+        if agent.is_empty() || rel.is_empty() {
+            continue;
+        }
+        let key_probe = format!("{agent}/{rel}");
+        let (size, mtime) = meta
+            .get(&key_probe)
+            .map(|(s, m)| (*s, *m))
+            .unwrap_or_else(|| {
+                let m = p.metadata().ok();
+                (
+                    m.as_ref().map(|x| x.len()).unwrap_or(0),
+                    m.and_then(|x| x.modified().ok())
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0),
+                )
+            });
+        // origin：找包含该文件的源路径（前缀最长匹配）
+        let abs = p.to_string_lossy().replace('\\', "/");
+        let mut origin = String::new();
+        let mut best = 0usize;
+        for (op, a, _label) in &origin_agent {
+            if a == &agent && abs.contains(op.as_str()) && op.len() > best {
+                origin = op.clone();
+                best = op.len();
+            }
+        }
+        // 兜底：rel 的源目录段
+        if origin.is_empty() {
+            if let Some(first) = rel.split('/').next() {
+                origin = format!("imports/{agent}/{first}");
+            }
+        }
+        let inv = agents.entry(agent.clone()).or_insert_with(|| AgentInventory {
+            agent: agent.clone(),
+            file_count: 0,
+            latest_mtime: 0,
+            sources: Vec::new(),
+            files: Vec::new(),
+        });
+        inv.file_count += 1;
+        inv.latest_mtime = inv.latest_mtime.max(mtime);
+        if !inv.sources.contains(&origin) {
+            inv.sources.push(origin.clone());
+        }
+        inv.files.push(ImportFileInfo {
+            rel,
+            size,
+            mtime,
+            origin,
+        });
+    }
+    let mut out: Vec<AgentInventory> = agents.into_values().collect();
+    out.sort_by(|a, b| b.latest_mtime.cmp(&a.latest_mtime));
+    let _ = store;
+    Ok(out)
+}

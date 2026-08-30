@@ -258,3 +258,17 @@ pub async fn darwin_execute_plan(
     .map_err(|e| format!("{e:#}"))?
     .map_err(|e| format!("{e:#}"))
 }
+
+/// 来源盘点：按 Agent 分组的已收集记忆/核心资料清单（文件/大小/时间/源路径）。
+#[tauri::command]
+pub async fn memory_imports_inventory(
+    app: tauri::AppHandle,
+    store: State<'_, SkillStore>,
+) -> Result<Vec<memory_store::AgentInventory>, String> {
+    let central = resolve_central(&app, &store)?;
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || memory_store::imports_inventory(&central, &store))
+        .await
+        .map_err(|e| format!("{e:#}"))?
+        .map_err(|e| format!("{e:#}"))
+}
