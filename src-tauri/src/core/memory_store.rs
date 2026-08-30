@@ -1098,9 +1098,14 @@ pub fn discover_and_import(central: &Path) -> Result<DiscoveryReport> {
                 continue;
             }
             // 源目录去重名：<末级目录名>，冲突加序号
-            let dir_label = sanitize_dir_name(
-                &root.file_name().unwrap_or_default().to_string_lossy(),
-            );
+            let own = root.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let parent = root
+                .parent()
+                .and_then(|pp| pp.file_name())
+                .map(|pp| pp.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let raw_label = if parent.is_empty() { own.clone() } else { format!("{parent}__{own}") };
+            let dir_label = sanitize_dir_name(&raw_label);
             let mut dest_base = idir.join(&src.agent).join(&dir_label);
             let mut suffix = 2;
             while dest_base.exists() && dest_base != idir.join(&src.agent).join(&dir_label) {
