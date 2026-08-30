@@ -500,58 +500,6 @@ fn extract_summary(content: &str, max_lines: usize) -> String {
     }
 }
 
-/// 追加一行到 05-短期记忆归档.md 的当月分节表格（节不存在则创建）。
-fn append_short_term_memory(
-    central: &Path,
-    date: &str,
-    agent: &str,
-    summary: &str,
-) -> Result<usize> {
-    let path = memory_dir(central).join("05-短期记忆归档.md");
-    let content = std::fs::read_to_string(&path).unwrap_or_default();
-    let month_header = {
-        let parts: Vec<&str> = date.split('-').collect();
-        if parts.len() == 2 {
-            format!("## {}年{}月", parts[0], parts[1].trim_start_matches('0'))
-        } else {
-            "## 未分类".to_string()
-        }
-    };
-    let row = format!("| {date} | {agent} | {} |\n", summary.replace('|', "／"));
-
-    if !content.contains(&month_header) {
-        let mut new_content = content.clone();
-        if !new_content.ends_with('\n') && !new_content.is_empty() {
-            new_content.push('\n');
-        }
-        new_content.push_str(&format!(
-            "\n{month_header}\n\n| 日期 | Agent | 摘要 |\n|---|---|---|\n{row}"
-        ));
-        std::fs::write(&path, new_content)?;
-        return Ok(1);
-    }
-
-    // 找到该节表格末尾（节内最后一个表格行之后）插入
-    let mut lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
-    let section_start = lines
-        .iter()
-        .position(|l| l.trim() == month_header)
-        .unwrap_or(lines.len());
-    let mut insert_at = lines.len();
-    for (i, line) in lines.iter().enumerate().skip(section_start) {
-        let t = line.trim();
-        if i > section_start && t.starts_with('#') {
-            insert_at = i;
-            break;
-        }
-        if t.starts_with('|') {
-            insert_at = i + 1;
-        }
-    }
-    lines.insert(insert_at, row.trim_end().to_string());
-    std::fs::write(&path, lines.join("\n") + "\n")?;
-    Ok(1)
-}
 
 /// 03-用户画像 中为新 Agent 追加占位小节。
 fn ensure_profile_agent(central: &Path, agent: &str) -> Result<bool> {
@@ -579,65 +527,99 @@ pub fn run_daily_evaluation(central: &Path) -> Result<EvaluationReport> {
     let ddir = diary_dir(central);
     std::fs::create_dir_all(&ddir)?;
 
-    // 收集昨日与今天的日记文件
-    let mut targets: Vec<(String, PathBuf)> = Vec::new(); // (agent, path)
+    // 收集 diary/ 根下全部日记（按文件名日期），用于全量重建 05 的月度表格
+    // ——T2 天然幂等：重跑 = 重建，重复行/孤儿行自愈
+    let mut rows: Vec<(String, String, String)> = Vec::new(); // (date, agent, summary)
+    let mut recent_files = 0usize;
     for entry in WalkDir::new(&ddir)
         .max_depth(1)
         .into_iter()
         .filter_map(|e| e.ok())
     {
         let path = entry.path();
-        if !path.is_file()
-            || !path
-                .file_name()
-                .map(|n| n.to_string_lossy().ends_with(".md"))
-                .unwrap_or(false)
-        {
+        if !path.is_file() {
             continue;
         }
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        if let Some(iso) = extract_date_from_diary_filename(&name) {
-            if iso == yesterday || iso == today {
-                let agent = name.trim_end_matches(&format!("-{iso}.md")).to_string();
-                targets.push((agent, path.to_path_buf()));
-            }
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let Some(iso) = extract_date_from_diary_filename(&name) else {
+            continue;
+        };
+        let agent = name.trim_end_matches(&format!("-{iso}.md")).to_string();
+        if iso == yesterday || iso == today {
+            recent_files += 1;
         }
+        let content = std::fs::read_to_string(path).unwrap_or_default();
+        let summary = extract_summary(&content, 3);
+        rows.push((iso, agent, summary));
     }
+    rows.sort();
 
     let mut report = EvaluationReport {
         date: today.clone(),
-        diary_files_scanned: targets.len(),
-        archive_lines_added: 0,
+        diary_files_scanned: recent_files,
+        archive_lines_added: rows.len(),
         profile_agents_added: Vec::new(),
         skipped_reason: None,
     };
-    if targets.is_empty() {
-        report.skipped_reason = Some(format!("no diary for {yesterday}..{today}"));
-        write_eval_log(central, &report)?;
-        return Ok(report);
+
+    // 重建 05：保留导语（第一个 "## " 之前），其后所有月度分节按日记全量重写
+    let path05 = memory_dir(central).join("05-短期记忆归档.md");
+    let existing = std::fs::read_to_string(&path05).unwrap_or_default();
+    let preamble_end = existing
+        .find("\n## ")
+        .unwrap_or(existing.len());
+    let mut preamble = existing[..preamble_end].to_string();
+    if preamble.is_empty() {
+        preamble = "# 05-短期记忆归档
+
+> 按天记录的日记摘要索引，正文在 diary/ 下。由每日评估（T2）自动重建，按月分节。
+".into();
+    }
+    if !preamble.ends_with('\n') {
+        preamble.push('\n');
     }
 
-    // 稳定顺序：按 agent 名
-    targets.sort();
-    for (agent, path) in &targets {
-        let content = std::fs::read_to_string(path).unwrap_or_default();
-        let summary = extract_summary(&content, 3);
-        // 取文件内日期，缺省用昨天
-        let file_date = extract_date_from_diary_filename(
-            &path.file_name().unwrap_or_default().to_string_lossy(),
-        )
-        .unwrap_or_else(|| yesterday.clone());
-        report.archive_lines_added +=
-            append_short_term_memory(central, &file_date, agent, &summary)?;
+    // 按月分组（月头格式：## YYYY年M月）
+    let mut months: Vec<(String, Vec<&(String, String, String)>)> = Vec::new();
+    for row in &rows {
+        let parts: Vec<&str> = row.0.split('-').collect();
+        let month = if parts.len() == 3 {
+            format!("## {}年{}月", parts[0], parts[1].trim_start_matches('0'))
+        } else {
+            "## 未分类".to_string()
+        };
+        match months.iter_mut().find(|(m, _)| *m == month) {
+            Some((_, v)) => v.push(row),
+            None => months.push((month, vec![row])),
+        }
+    }
+    months.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut body = String::new();
+    for (month, mrows) in &months {
+        body.push_str(&format!("
+{month}
+
+| 日期 | Agent | 摘要 |
+|---|---|---|
+"));
+        for (iso, agent, summary) in mrows {
+            body.push_str(&format!("| {iso} | {agent} | {} |
+", summary.replace('|', "／")));
+        }
+    }
+    std::fs::write(&path05, format!("{preamble}{body}"))?;
+
+    // 新 Agent → 03 画像占位
+    for (iso, agent, _) in &rows {
         if ensure_profile_agent(central, agent)? {
             report.profile_agents_added.push(agent.clone());
         }
     }
 
+    if rows.is_empty() {
+        report.skipped_reason = Some(format!("no diary at all (checked {yesterday}..{today})"));
+    }
     write_eval_log(central, &report)?;
     Ok(report)
 }

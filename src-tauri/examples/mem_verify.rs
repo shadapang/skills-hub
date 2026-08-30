@@ -137,10 +137,12 @@ fn main() {
         .unwrap_or(false);
     check("3d 运行日志已写", log_exists, "", &mut failed);
     let report2 = run_daily_evaluation(&tmp).unwrap();
+    let m05_again = std::fs::read_to_string(memory_dir(&tmp).join("05-短期记忆归档.md")).unwrap();
+    let dup_count = m05_again.matches("完成 V0.1 记忆模块").count();
     check(
-        "3e 重复执行幂等（重复小节不残留，覆盖式追加）",
-        report2.diary_files_scanned == 2,
-        "",
+        "3e 幂等：重复执行后摘要行仅 1 条（重建式自愈）",
+        report2.diary_files_scanned == 2 && dup_count == 1,
+        &format!("dup_count={dup_count}"),
         &mut failed,
     );
 
