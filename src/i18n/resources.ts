@@ -1,7 +1,7 @@
 export const resources = {
   en: {
     translation: {
-      appName: 'Skills Hub',
+      appName: 'Skills Hub · Evo',
       unknown: 'unknown',
       languageShort: {
         en: 'EN',
@@ -694,7 +694,7 @@ export const resources = {
   },
   zh: {
     translation: {
-      appName: 'Skills Hub',
+      appName: 'Skills Hub · 自进化中枢',
       unknown: '未知',
       languageShort: {
         en: 'EN',

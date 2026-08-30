@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Skills Hub",
-  "version": "0.8.1",
+  "version": "0.10.0",
   "identifier": "com.qufei1993.skillshub",
   "build": {
     "frontendDist": "../dist",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Skills Hub",
+        "title": "Skills Hub · 自进化中枢",
         "width": 1180,
         "height": 760,
         "minWidth": 900,
@@ -29,7 +29,7 @@
     }
   },
   "bundle": {
-    "active": true,
+    "active": false,
     "targets": "all",
     "createUpdaterArtifacts": true,
     "icon": [
