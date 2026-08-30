@@ -9,6 +9,7 @@
 //! 与 OpenHuman 差异：Markdown-first（受管区块写回记忆页），SQLite 只存证据与因子；
 //! 重建时机挂在 T2（每日）而非 30 分钟轮询。
 
+use walkdir::WalkDir;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -364,3 +365,114 @@ pub fn list_facets(store: &super::skill_store::SkillStore) -> Result<Vec<Facet>>
     Ok(rows)
 }
 
+
+// ── 证据采集（每日全链第一步）：从日记与 imports 挖隐式证据 ──
+
+/// 从已收集数据挖证据写入 factor_evidence：
+/// ① 日记 skills_used → tooling（origin=日记文件）
+/// ② imports 记忆/核心文件 → style/veto/identity（origin=源文件；文件持续存在=每日强化，
+///    配合半衰期实现"用进废退"；文件消失后停止强化、自然衰减）
+/// 返回新增证据条数。
+pub fn collect_evidence(central: &Path, store: &super::skill_store::SkillStore) -> Result<u32> {
+    let mut added = 0u32;
+    let now = now_secs();
+
+    // ① 日记 skills_used → tooling
+    let ddir = super::memory_store::diary_dir(central);
+    if ddir.is_dir() {
+        for entry in WalkDir::new(&ddir)
+            .max_depth(1)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            let p = entry.path();
+            if !p.is_file() || !p.extension().map(|x| x == "md").unwrap_or(false) {
+                continue;
+            }
+            let content = std::fs::read_to_string(p).unwrap_or_default();
+            let header = super::memory_store::parse_diary_header(&content);
+            if !header.header_ok {
+                continue;
+            }
+            let mtime = p
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(now);
+            for skill in &header.skills_used {
+                if skill.is_empty() {
+                    continue;
+                }
+                record_evidence(
+                    store,
+                    &Evidence {
+                        class: "tooling".into(),
+                        key: skill.clone(),
+                        value: format!("{skill} 用于 {}", header.date),
+                        explicit: false,
+                        at: mtime,
+                        origin: p.to_string_lossy().replace('\\', "/"),
+                    },
+                )?;
+                added += 1;
+            }
+        }
+    }
+
+    // ② imports 文件 → 隐式因子（按文件名启发式分类）
+    let idir = imports_dir(central);
+    if idir.is_dir() {
+        for entry in WalkDir::new(&idir)
+            .max_depth(4)
+            .into_iter()
+            .filter_entry(|e| {
+                let n = e.file_name().to_string_lossy();
+                n != "MANIFEST.md" && n != ".import-meta.json"
+            })
+            .filter_map(|e| e.ok())
+        {
+            let p = entry.path();
+            if !p.is_file() || !p.extension().map(|x| x == "md").unwrap_or(false) {
+                continue;
+            }
+            let stem = p
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
+            let class = if stem.contains("feedback") || stem.contains("veto") || stem.contains("rule") {
+                "veto"
+            } else if stem.contains("identity") || stem.contains("soul") || stem.contains("agents")
+                || stem.contains("user") || stem.contains("profile")
+            {
+                "identity"
+            } else if stem == "memory" || stem.starts_with("kb-") || stem.contains("review") {
+                continue; // 索引/评审类不入因子
+            } else {
+                "style"
+            };
+            let mtime = p
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(now);
+            record_evidence(
+                store,
+                &Evidence {
+                    class: class.into(),
+                    key: stem.clone(),
+                    value: stem,
+                    explicit: false,
+                    at: mtime,
+                    origin: p.to_string_lossy().replace('\\', "/"),
+                },
+            )?;
+            added += 1;
+        }
+    }
+    Ok(added)
+}

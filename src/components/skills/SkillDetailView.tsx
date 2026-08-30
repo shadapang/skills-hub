@@ -8,6 +8,7 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  Wand2,
 } from 'lucide-react'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import {
@@ -405,6 +406,8 @@ const SkillDetailView = ({
   const [activeFile, setActiveFile] = useState<string | null>(null)
   const [fileContent, setFileContent] = useState('')
   const [loadingFiles, setLoadingFiles] = useState(true)
+  const [polishing, setPolishing] = useState(false)
+  const [polishResult, setPolishResult] = useState<string | null>(null)
   const [loadingContent, setLoadingContent] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
@@ -493,6 +496,27 @@ const SkillDetailView = ({
     ? GitBranch
     : Folder
 
+  const handlePolish = async () => {
+    setPolishing(true)
+    try {
+      const r = await invokeTauri<{ old_score: number; new_score: number; accepted: boolean; reason: string }>(
+        'luban_polish_skill',
+        { skill: skill.name },
+      )
+      setPolishResult(
+        r.accepted
+          ? `${r.old_score} → ${r.new_score}（已写入）`
+          : `${r.old_score} → ${r.new_score}（${r.reason}）`,
+      )
+      toast.success(`鲁班打磨：${r.old_score} → ${r.new_score}${r.accepted ? ' 已写入' : ' 未达棘轮'}`)
+    } catch (err) {
+      toast.error(String(err))
+      setPolishResult(null)
+    } finally {
+      setPolishing(false)
+    }
+  }
+
   return (
     <div className="detail-view">
       <div className="detail-header">
@@ -524,6 +548,16 @@ const SkillDetailView = ({
             {t('detail.fileCount', { count: files.length })}
           </span>
         </div>
+        <button
+          className="detail-polish-btn"
+          type="button"
+          onClick={() => void handlePolish()}
+          disabled={polishing}
+        >
+          <Wand2 size={13} />
+          {polishing ? t('memory.polishing') : t('memory.polish')}
+        </button>
+        {polishResult ? <div className="detail-polish-result">{polishResult}</div> : null}
       </div>
 
       <div className="detail-body">

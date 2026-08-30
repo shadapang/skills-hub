@@ -690,6 +690,12 @@ pub fn run_daily_chain(
         }
     };
 
+    // 因子证据采集（日记 + imports），失败不阻断
+    match super::evolution_factors::collect_evidence(central, store) {
+        Ok(n) => log::info!("factor evidence collected: {n}"),
+        Err(err) => errors.push(format!("evidence: {err:#}")),
+    }
+
     let factors = match super::evolution_factors::rebuild(central, store) {
         Ok(r) => Some(r),
         Err(err) => {

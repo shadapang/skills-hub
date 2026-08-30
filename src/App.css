@@ -115,7 +115,7 @@
 
 .skills-main {
   flex: 1;
-  overflow: hidden;
+  overflow-y: auto;
   background: var(--bg-app);
   display: flex;
   flex-direction: column;
