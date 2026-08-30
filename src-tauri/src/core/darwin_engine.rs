@@ -1,0 +1,251 @@
+//! 达尔文 Gene 引擎骨架（Synapse V0.2 模块②）
+//!
+//! 吸收 evolver（MIT）：Gene 五件套 schema、信号→Gene 选择、干跑计划、审计事件。
+//! 安全边界：forbidden_paths 硬拒绝；allow_self_modify 默认 false；
+//! V0.2 只干跑（零改动技能目录），执行版随 V0.3 鲁班 LLM 一起落地。
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+
+use super::memory_store::memory_dir;
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct GeneConstraints {
+    #[serde(default)]
+    pub max_files: Option<u32>,
+    #[serde(default)]
+    pub forbidden_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct Gene {
+    pub id: String,      // 必须 gene_ 前缀 snake_case
+    pub category: String, // repair | optimize | innovate
+    #[serde(default)]
+    pub signals_match: Vec<String>,
+    #[serde(default)]
+    pub preconditions: Vec<String>,
+    #[serde(default)]
+    pub strategy: Vec<String>,
+    #[serde(default)]
+    pub constraints: Option<GeneConstraints>,
+    #[serde(default)]
+    pub validation: Vec<String>,
+    // 未知字段透传（evolver seed 含 summary/anti_patterns 等可选字段），不拒绝
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+pub fn genes_dir(central: &Path) -> PathBuf {
+    central.join("genes")
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct GeneLoadReport {
+    pub loaded: usize,
+    pub rejected: Vec<String>,
+}
+
+pub fn load_genes(central: &Path) -> Result<(Vec<Gene>, GeneLoadReport)> {
+    let dir = genes_dir(central);
+    std::fs::create_dir_all(&dir)?;
+    let mut genes = Vec::new();
+    let mut rejected = Vec::new();
+    for entry in std::fs::read_dir(&dir)?.flatten() {
+        let p = entry.path();
+        if !p.is_file() || !p.to_string_lossy().ends_with(".json") {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&p)?;
+        match serde_json::from_str::<Gene>(&raw) {
+            Ok(g) => {
+                if let Err(reason) = validate_gene(&g) {
+                    rejected.push(format!("{}: {reason}", g.id));
+                } else {
+                    genes.push(g);
+                }
+            }
+            Err(err) => rejected.push(format!("{}: {err}", p.display())),
+        }
+    }
+    let report = GeneLoadReport { loaded: genes.len(), rejected };
+    Ok((genes, report))
+}
+
+fn validate_gene(g: &Gene) -> Result<()> {
+    if !g.id.starts_with("gene_")
+        || !g.id[5..]
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        bail!("id 必须 gene_ 前缀 snake_case");
+    }
+    if !matches!(g.category.as_str(), "repair" | "optimize" | "innovate") {
+        bail!("category 必须是 repair/optimize/innovate");
+    }
+    if g.signals_match.is_empty() {
+        bail!("signals_match 不能为空");
+    }
+    if g.strategy.is_empty() {
+        bail!("strategy 不能为空");
+    }
+    Ok(())
+}
+
+/// 信号扫描（MVP）：从给定文本语料中挑出命中任一 Gene 信号的条目。
+pub fn scan_signals(texts: &[String], genes: &[Gene]) -> Vec<String> {
+    let mut signals = Vec::new();
+    for t in texts {
+        let lower = t.to_lowercase();
+        for g in genes {
+            for sig in &g.signals_match {
+                if lower.contains(&sig.to_lowercase()) && !signals.contains(sig) {
+                    signals.push(sig.clone());
+                }
+            }
+        }
+    }
+    signals
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Selection {
+    pub gene_id: String,
+    pub matched_signals: Vec<String>,
+}
+
+/// 选择器：信号 ↔ Gene 匹配评分（命中信号数降序）；无匹配返回空（提示新建 Gene）。
+pub fn select(genes: &[Gene], signals: &[String]) -> Vec<Selection> {
+    let mut out = Vec::new();
+    for g in genes {
+        let matched: Vec<String> = g
+            .signals_match
+            .iter()
+            .filter(|sig| {
+                signals
+                    .iter()
+                    .any(|s| s.to_lowercase().contains(&sig.to_lowercase()))
+            })
+            .cloned()
+            .collect();
+        if !matched.is_empty() {
+            out.push(Selection { gene_id: g.id.clone(), matched_signals: matched });
+        }
+    }
+    out.sort_by(|a, b| b.matched_signals.len().cmp(&a.matched_signals.len()));
+    out
+}
+
+fn events_log(central: &Path) -> PathBuf {
+    memory_dir(central).join("_logs/darwin-events.jsonl")
+}
+
+fn audit(central: &Path, event: serde_json::Value) -> Result<()> {
+    use std::io::Write;
+    let path = events_log(central);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    writeln!(f, "{event}")?;
+    Ok(())
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct PlanReport {
+    pub gene_id: String,
+    pub target: String,
+    pub plan_path: String,
+    pub forbidden_hits: Vec<String>,
+    pub dry_run: bool,
+}
+
+/// 干跑：生成进化计划文件（零改动技能目录），forbidden_paths 命中即拒绝并留审计。
+pub fn dry_run(
+    central: &Path,
+    gene: &Gene,
+    signals: &[String],
+    target: &Path,
+) -> Result<PlanReport> {
+    // forbidden_paths 检查（目标路径规范化后前缀匹配）
+    let target_norm = target.to_string_lossy().replace(chr_bs(), "/");
+    let mut forbidden_hits = Vec::new();
+    if let Some(constraints) = &gene.constraints {
+        for fp in &constraints.forbidden_paths {
+            let fp_norm = fp.replace("**", "");
+            let fp_norm = fp_norm.trim_end_matches('/');
+            if !fp_norm.is_empty() && target_norm.contains(fp_norm) {
+                forbidden_hits.push(fp.clone());
+            }
+        }
+    }
+    if !forbidden_hits.is_empty() {
+        audit(
+            central,
+            serde_json::json!({
+                "event": "plan_rejected", "gene": gene.id,
+                "target": target_norm, "forbidden": forbidden_hits, "at": now_secs()
+            }),
+        )?;
+        bail!("forbidden_paths 命中：{}", forbidden_hits.join(", "));
+    }
+
+    let ts = now_secs();
+    let plan_path = memory_dir(central).join(format!("_logs/darwin-plan-{}-{ts}.md", gene.id));
+    let mut plan = format!(
+        "# 达尔文进化计划（干跑）\n\n- Gene: {}\n- 类别: {}\n- 目标: {}\n- 命中信号: {}\n- 时间: {ts}\n\n## 前置条件\n",
+        gene.id,
+        gene.category,
+        target_norm,
+        signals.join("、")
+    );
+    for p in &gene.preconditions {
+        plan.push_str(&format!("- [ ] {p}\n"));
+    }
+    plan.push_str("\n## 策略步骤\n");
+    for (i, st) in gene.strategy.iter().enumerate() {
+        plan.push_str(&format!("{}. {st}\n", i + 1));
+    }
+    plan.push_str("\n## 约束\n");
+    if let Some(c) = &gene.constraints {
+        if let Some(mf) = c.max_files {
+            plan.push_str(&format!("- 最多改动 {mf} 个文件\n"));
+        }
+        for fp in &c.forbidden_paths {
+            plan.push_str(&format!("- 禁止路径: {fp}\n"));
+        }
+    }
+    plan.push_str("\n## 验证命令\n");
+    for v in &gene.validation {
+        plan.push_str(&format!("- [ ] {v}\n"));
+    }
+    plan.push_str("\n> V0.2 干跑：本计划未执行任何改动。执行版（V0.3）接净收益门控 + 回滚。\n");
+    std::fs::write(&plan_path, plan)?;
+    audit(
+        central,
+        serde_json::json!({
+            "event": "plan_dry_run", "gene": gene.id,
+            "target": target_norm, "signals": signals, "at": now_secs()
+        }),
+    )?;
+    Ok(PlanReport {
+        gene_id: gene.id.clone(),
+        target: target_norm,
+        plan_path: plan_path.to_string_lossy().replace(chr_bs(), "/"),
+        forbidden_hits,
+        dry_run: true,
+    })
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn chr_bs() -> char {
+    char::from(92)
+}

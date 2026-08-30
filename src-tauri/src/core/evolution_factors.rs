@@ -50,6 +50,8 @@ pub struct Evidence {
     #[serde(default)]
     pub explicit: bool, // 用户显式表达（ CueFamily::Explicit，权重×2）
     pub at: i64,        // unix 秒
+    #[serde(default)]
+    pub origin: String, // 来源标识（文件路径/事件 id）——同源证据按相关性折算，防分数通胀
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -67,7 +69,8 @@ fn ensure_factor_schema(conn: &Connection) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS factor_evidence (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             class TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
-            explicit INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
+            explicit INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL,
+            origin TEXT NOT NULL DEFAULT '');
         CREATE INDEX IF NOT EXISTS idx_factor_evidence ON factor_evidence(class, key);
         CREATE TABLE IF NOT EXISTS factor_facets (
             class TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
@@ -75,6 +78,13 @@ fn ensure_factor_schema(conn: &Connection) -> Result<()> {
             evidence_count INTEGER NOT NULL, rebuilt_at INTEGER NOT NULL,
             PRIMARY KEY (class, key));",
     )?;
+    // 旧库迁移：v1 无 origin 列
+    let has_origin = conn
+        .prepare("SELECT origin FROM factor_evidence LIMIT 1")
+        .is_ok();
+    if !has_origin {
+        conn.execute_batch("ALTER TABLE factor_evidence ADD COLUMN origin TEXT NOT NULL DEFAULT '';")?;
+    }
     Ok(())
 }
 
@@ -88,8 +98,8 @@ fn open_db(store: &super::skill_store::SkillStore) -> Result<Connection> {
 pub fn record_evidence(store: &super::skill_store::SkillStore, e: &Evidence) -> Result<()> {
     let conn = open_db(store)?;
     conn.execute(
-        "INSERT INTO factor_evidence (class, key, value, explicit, at) VALUES (?1,?2,?3,?4,?5)",
-        rusqlite::params![e.class, e.key, e.value, e.explicit as i64, e.at],
+        "INSERT INTO factor_evidence (class, key, value, explicit, at, origin) VALUES (?1,?2,?3,?4,?5,?6)",
+        rusqlite::params![e.class, e.key, e.value, e.explicit as i64, e.at, e.origin],
     )?;
     Ok(())
 }
@@ -105,12 +115,20 @@ fn now_secs() -> i64 {
 pub fn rebuild(central: &Path, store: &super::skill_store::SkillStore) -> Result<RebuildReport> {
     let conn = open_db(store)?;
     let now = now_secs();
-    let mut rows: Vec<(String, String, String, i64, i64)> = Vec::new();
+    let mut rows: Vec<(String, String, String, i64, i64, String)> = Vec::new();
     {
-        let mut stmt = conn.prepare("SELECT class, key, value, explicit, at FROM factor_evidence")?;
+        let mut stmt =
+            conn.prepare("SELECT class, key, value, explicit, at, origin FROM factor_evidence")?;
         rows = stmt
             .query_map([], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
             })?
             .filter_map(|r| r.ok())
             .collect();
@@ -118,20 +136,36 @@ pub fn rebuild(central: &Path, store: &super::skill_store::SkillStore) -> Result
 
     // 按 (class,key) 聚合：value 取最近一条；显式证据计数
     #[derive(Clone)]
+    struct ClusterAgg {
+        last_at: i64,
+        explicit: bool,
+        count: u32,
+    }
+    #[derive(Clone)]
     struct Agg {
         value: String,
         last_at: i64,
         explicit: bool,
         count: u32,
-        sum: f64,
+        clusters: std::collections::HashMap<(String, String, String), ClusterAgg>,
+        cluster_order: Vec<(String, String, String)>,
     }
     let mut aggs: std::collections::HashMap<(String, String), Agg> = std::collections::HashMap::new();
     let mut order: Vec<(String, String)> = Vec::new();
-    for (class, key, value, explicit, at) in &rows {
+    // v2.1 聚合：按 (class,key,origin) 聚簇；n_eff = Σ_簇 c_i/(1+(c_i−1)×0.75)
+    //（sqlite-memory-mcp 精确簇内折算）；非显式单簇因子受 single_origin_cap 封顶
+    for (class, key, value, explicit, at, origin) in &rows {
         let k = (class.clone(), key.clone());
         let e = aggs.entry(k.clone()).or_insert_with(|| {
             order.push(k.clone());
-            Agg { value: value.clone(), last_at: *at, explicit: false, count: 0, sum: 0.0 }
+            Agg {
+                value: value.clone(),
+                last_at: *at,
+                explicit: false,
+                count: 0,
+                clusters: std::collections::HashMap::new(),
+                cluster_order: Vec::new(),
+            }
         });
         e.count += 1;
         if *at > e.last_at || (*at == e.last_at && explicit != &0 && !e.explicit) {
@@ -141,17 +175,45 @@ pub fn rebuild(central: &Path, store: &super::skill_store::SkillStore) -> Result
             e.explicit = true;
         }
         e.last_at = e.last_at.max(*at);
-        let hl = half_life_days(class) * 86400.0;
-        let dt = (now - at).max(0) as f64;
-        e.sum += (if *explicit != 0 { 2.0 } else { 1.0 }) * (-dt / hl).exp() * (1.0 + e.count as f64).ln();
+        let cluster_key = (k.0.clone(), k.1.clone(), origin.clone());
+        let ce = e.clusters.entry(cluster_key).or_insert_with(|| {
+            e.cluster_order.push((k.0.clone(), k.1.clone(), origin.clone()));
+            ClusterAgg { last_at: *at, explicit: false, count: 0 }
+        });
+        ce.count += 1;
+        if *at > ce.last_at {
+            ce.last_at = *at;
+        }
+        if *explicit != 0 {
+            ce.explicit = true;
+        }
     }
 
     // 打分 + 定态
     let mut facets: Vec<Facet> = Vec::new();
     for k in &order {
         let a = &aggs[k];
+        // v2.1：n_eff = Σ_簇 c_i/(1+(c_i−1)×0.75)（sqlite-memory-mcp 精确簇内折算）
+        let mut n_eff = 0.0f64;
+        let mut latest_at = a.last_at;
+        for c in a.clusters.values() {
+            let ci = c.count as f64;
+            n_eff += ci / (1.0 + (ci - 1.0) * 0.75);
+            latest_at = latest_at.max(c.last_at);
+        }
+        let hl = half_life_days(&k.0) * 86400.0;
+        let dt = (now - latest_at).max(0) as f64;
+        // base = 簇显式权重(2:1，任一显式簇即×2) × 最新簇 recency × ln(1+n_eff)
+        let base_w = if a.explicit { 2.0 } else { 1.0 };
+        let mut score = base_w * (-dt / hl).exp() * (1.0 + n_eff).ln();
         let cue_mult = if a.explicit { 2.0 } else { 1.0 };
-        let score = a.sum * cue_mult; // state_mult：Pinned/Forgotten V0.2 后续接 GUI
+        score *= cue_mult;
+        if a.clusters.len() <= 1 && !a.explicit {
+            // single_origin_cap：仅单一非显式来源时封顶（0.8×TAU_PROMOTE）——
+            // 用户显式表达豁免：亲口说的不需要第二来源佐证
+            score = score.min(0.8 * TAU_PROMOTE);
+        }
+        // state_mult：Pinned/Forgotten V0.2 后续接 GUI
         let state = if score >= TAU_PROMOTE {
             "Active"
         } else if score >= TAU_PROVISIONAL {

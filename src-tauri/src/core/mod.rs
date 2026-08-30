@@ -1,6 +1,7 @@
 pub mod auto_update;
 pub mod cache_cleanup;
 pub mod cancel_token;
+pub mod darwin_engine;
 pub mod evolution_factors;
 pub mod central_repo;
 pub mod content_hash;

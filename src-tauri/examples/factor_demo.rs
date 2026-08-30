@@ -40,6 +40,7 @@ fn main() {
                             class: "tooling".into(), key: skill.to_string(),
                             value: format!("{} 使用于 {}", skill, p.file_name().unwrap_or_default().to_string_lossy()),
                             explicit: false, at: now - 86400 / 2,
+                            origin: p.to_string_lossy().replace(char::from(92), "/"),
                         });
                         tool_evidence += 1;
                     }
@@ -68,6 +69,7 @@ fn main() {
                         class: class.into(), key: stem.clone(),
                         value: stem.clone(),
                         explicit: false, at: now - 86400 * 3,
+                        origin: f.path().to_string_lossy().replace(char::from(92), "/"),
                     });
                     pref_evidence += 1;
                 }
@@ -83,7 +85,7 @@ fn main() {
     ] {
         let _ = record_evidence(&store, &Evidence {
             class: "identity".into(), key: k.into(), value: v.into(),
-            explicit: true, at: now,
+            explicit: true, at: now, origin: "user-explicit".into(),
         });
     }
     println!("identity 显式证据: 2 条");
