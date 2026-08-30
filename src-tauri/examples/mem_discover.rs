@@ -1,17 +1,34 @@
-//! 记忆源发现引导：枚举本机各 Agent 的记忆/日记目录 → 写 discovery.json → 立即执行导入。
+//! 全机 Agent 工具盘点 + 记忆/核心资料集中收集
+//! 1) 枚举本机已知 Agent 工具家目录 → 核心资料（根级 md/json）+ 记忆子目录（memory/memery/recall 等）
+//! 2) 合并既有 discovery.json（zcode 项目记忆 / claw 日志不动）→ 写配置
+//! 3) 立即执行导入，打印报告
 //! 运行：cargo run --example mem_discover
 
 use app_lib::core::memory_store::*;
 use app_lib::core::skill_store::SkillStore;
 use std::path::PathBuf;
 
-fn list_subdirs_with(pattern_root: &str, sub: &str) -> Vec<String> {
+const AGENT_HOMES: &[&str] = &[
+    "claude", "codex", "hermes", "workbuddy", "codebuddy", "evox", "dsh", "qoder",
+    "qoderwork", "qwen", "trae-cn", "trae", "gemini", "zcode", "iflow", "agents",
+];
+
+const MEMORY_SUBDIRS: &[&str] = &["memory", "memories", "memery", "recall", "daily"];
+
+fn root_core_files(home: &std::path::Path) -> Vec<String> {
     let mut out = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(pattern_root) {
+    if let Ok(rd) = std::fs::read_dir(home) {
         for e in rd.flatten() {
-            let dir = e.path().join(sub);
-            if dir.is_dir() {
-                out.push(dir.to_string_lossy().replace('\\', "/"));
+            let p = e.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase());
+            let size = p.metadata().map(|m| m.len()).unwrap_or(0);
+            let is_doc = matches!(ext.as_deref(), Some("md") | Some("txt") | Some("yaml") | Some("yml"));
+            let is_cfg = ext.as_deref() == Some("json") && size <= 200 * 1024;
+            if (is_doc || is_cfg) && size <= 512 * 1024 {
+                out.push(p.to_string_lossy().replace('\\', "/"));
             }
         }
     }
@@ -19,62 +36,93 @@ fn list_subdirs_with(pattern_root: &str, sub: &str) -> Vec<String> {
     out
 }
 
+fn memory_subdirs(home: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for sub in MEMORY_SUBDIRS {
+        let d = home.join(sub);
+        if d.is_dir() {
+            out.push(d.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    out
+}
+
 fn main() {
-    let central = dirs::home_dir().expect("no home").join(".skillshub");
-    let mut sources: Vec<MemorySource> = Vec::new();
+    let home = dirs::home_dir().expect("no home");
+    let central = home.join(".skillshub");
 
-    // zcode：各项目的 memory 目录
-    let zcode_dirs = list_subdirs_with(
-        "C:/Users/xiaoyidemm/.zcode/cli/memories/projects",
-        "memory",
-    );
-    if !zcode_dirs.is_empty() {
-        sources.push(MemorySource {
-            agent: "zcode".into(),
-            label: "ZCode 项目记忆（MEMORY.md + 事实文件）".into(),
-            paths: zcode_dirs,
-            max_files: 200,
-        });
+    // ── 1) 既有配置（zcode 项目记忆 / claw 日志）保留合并 ──
+    let mut sources: Vec<MemorySource> = load_discovery_config(&central).unwrap_or_default();
+
+    // ── 2) 全机 Agent 工具家目录盘点 ──
+    let mut inventoried = 0usize;
+    for name in AGENT_HOMES {
+        let agent_home = home.join(format!(".{name}"));
+        if !agent_home.is_dir() {
+            continue;
+        }
+        let files = root_core_files(&agent_home);
+        let paths = memory_subdirs(&agent_home);
+        if files.is_empty() && paths.is_empty() {
+            continue;
+        }
+        // 已有同名 agent 源则合并，否则新建
+        if let Some(existing) = sources.iter_mut().find(|s| s.agent == *name) {
+            for f in &files {
+                if !existing.files.contains(f) {
+                    existing.files.push(f.clone());
+                }
+            }
+            for pth in &paths {
+                if !existing.paths.contains(pth) {
+                    existing.paths.push(pth.clone());
+                }
+            }
+        } else {
+            sources.push(MemorySource {
+                agent: (*name).to_string(),
+                label: format!("{name} 工具家目录核心资料"),
+                files,
+                paths,
+                max_files: 300,
+                max_depth: 3,
+            });
+        }
+        inventoried += 1;
     }
 
-    // claw：知识中心 agents daily + raw-daily 子目录
-    let mut claw_paths = list_subdirs_with("E:/Agent知识中心/08-记忆库/agents", "daily");
-    claw_paths.extend(list_subdirs_with("E:/Agent知识中心/08-记忆库/raw-daily", ""));
-    if !claw_paths.is_empty() {
-        sources.push(MemorySource {
-            agent: "claw".into(),
-            label: "Claw 统一日记 + raw-daily 投稿".into(),
-            paths: claw_paths,
-            max_files: 400,
-        });
-    }
+    // 排除把 .agents（工具侧链接聚合目录）当源：它没有核心资料，只会引入噪音
+    sources.retain(|s| !(s.agent == "agents" && s.paths.is_empty() && s.files.is_empty()));
 
-    // 写配置（带注释头，JSON 剔除 # 行）
+    // ── 3) 写配置 ──
     let mut json = String::from(
-        "# 记忆源发现配置：paths 为具体目录（发现逻辑生成的具体枚举），# 开头为注释\n# 生成方式：examples/mem_discover（后续由 GUI「自动发现」接管）\n",
+        "# 记忆源发现配置：files=具体文件（核心资料直拷），paths=目录（递归 .md，限深）\n# 生成：examples/mem_discover 全机盘点；# 开头为注释\n",
     );
-    json.push_str(&serde_json::to_string_pretty(&serde_json::json!({ "sources": sources })).unwrap());
+    json.push_str(
+        &serde_json::to_string_pretty(&serde_json::json!({ "sources": sources })).unwrap(),
+    );
     let cfg_path = discovery_config_path(&central);
     std::fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
     std::fs::write(&cfg_path, json + "\n").unwrap();
-    println!("配置已写: {}", cfg_path.display());
-    for s in &sources {
-        println!("  源 [{}]: {} 个目录", s.agent, s.paths.len());
-    }
+    println!(
+        "盘点完成：{} 个工具家目录有核心资料；配置共 {} 个源 → {}",
+        inventoried,
+        sources.len(),
+        cfg_path.display()
+    );
 
-    // 执行导入（用真实 App 数据库建索引辅助状态，导入本身只写文件）
+    // ── 4) 立即导入 ──
     let db = std::env::var("APPDATA")
         .map(|d| PathBuf::from(d).join("com.qufei1993.skillshub/skills_hub.db"))
         .unwrap();
-    let _store = SkillStore::new(db);
     let report = discover_and_import(&central).expect("discover failed");
     println!(
-        "\n===== 导入完成：共新导入 {} 个文件 → {} =====",
+        "\n===== 收集完成：新导入 {} 个文件 → {} =====",
         report.total_imported, report.manifest_path
     );
     for s in &report.sources {
         println!(
-            "  [{}] 发现 {} | 新导入 {} | 未变化 {}",
+            "  [{:>10}] 发现 {:>3} | 新导入 {:>3} | 未变化 {:>3}",
             s.agent, s.found, s.imported, s.unchanged
         );
     }

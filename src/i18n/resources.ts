@@ -1,7 +1,7 @@
 export const resources = {
   en: {
     translation: {
-      appName: 'Skills Hub · Evo',
+      appName: 'Synapse',
       memory: {
         title: 'Memory System',
         pages: 'Memory Pages',
@@ -695,7 +695,7 @@ export const resources = {
   },
   zh: {
     translation: {
-      appName: 'Skills Hub · 自进化中枢',
+      appName: 'Synapse · 自进化中枢',
       memory: {
         title: '记忆系统',
         pages: '记忆页面',

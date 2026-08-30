@@ -930,9 +930,20 @@ pub struct MemorySource {
     pub agent: String,
     pub label: String,
     /// 具体目录（不支持通配符；枚举工作交给生成配置的一方）
+    #[serde(default)]
     pub paths: Vec<String>,
+    /// 具体文件（任意扩展名，直拷——工具家目录的 AGENTS/SOUL/RULES/配置等核心资料）
+    #[serde(default)]
+    pub files: Vec<String>,
     #[serde(default = "default_max_files")]
     pub max_files: u32,
+    /// 目录递归深度上限（默认 3，防大目录爆炸）
+    #[serde(default = "default_max_depth")]
+    pub max_depth: u32,
+}
+
+fn default_max_depth() -> u32 {
+    3
 }
 
 fn default_max_files() -> u32 {
@@ -997,9 +1008,10 @@ fn sanitize_dir_name(name: &str) -> String {
 }
 
 /// 对单个源目录做递归收集（.md 文件，跳过 _backup/_logs/imports），返回 (路径, mtime, size)。
-fn collect_md_files(root: &Path, max_files: u32) -> Vec<(PathBuf, i64, u64)> {
+fn collect_md_files(root: &Path, max_files: u32, max_depth: u32) -> Vec<(PathBuf, i64, u64)> {
     let mut out = Vec::new();
     for entry in WalkDir::new(root)
+        .max_depth(max_depth as usize)
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
@@ -1062,6 +1074,41 @@ pub fn discover_and_import(central: &Path) -> Result<DiscoveryReport> {
             unchanged: 0,
         };
         manifest.push_str(&format!("\n## {}（{}）\n\n", src.agent, src.label));
+
+        // 显式文件清单（工具家目录核心资料：AGENTS/SOUL/RULES/MEMORY/配置等）
+        for file_str in &src.files {
+            let fp = PathBuf::from(file_str);
+            if !fp.is_file() {
+                manifest.push_str(&format!("- ⚠️ 文件不存在：`{file_str}`\n"));
+                continue;
+            }
+            stats.found += 1;
+            let fname = fp.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let dest = idir.join(&src.agent).join("core").join(&fname);
+            std::fs::create_dir_all(dest.parent().unwrap())?;
+            let dest_key = format!("{}/core/{fname}", src.agent);
+            let size = fp.metadata().map(|m| m.len()).unwrap_or(0);
+            let mtime = fp
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            if meta_map
+                .get(&dest_key)
+                .map(|(m, t)| *m == size && *t == mtime)
+                .unwrap_or(false)
+            {
+                stats.unchanged += 1;
+                continue;
+            }
+            std::fs::copy(&fp, &dest)?;
+            meta_map.insert(dest_key, (size, mtime));
+            stats.imported += 1;
+            manifest.push_str(&format!("- core/{fname}（{size} B）\n"));
+        }
+
         for path_str in &src.paths {
             let root = PathBuf::from(path_str);
             if !root.is_dir() {
@@ -1089,7 +1136,7 @@ pub fn discover_and_import(central: &Path) -> Result<DiscoveryReport> {
             dest_base = if simple.exists() { simple } else { dest_base };
             std::fs::create_dir_all(&dest_base)?;
 
-            let files = collect_md_files(&root, src.max_files);
+            let files = collect_md_files(&root, src.max_files, src.max_depth);
             manifest.push_str(&format!(
                 "\n### 源：`{path_str}`（{} 个文件）\n\n",
                 files.len()
