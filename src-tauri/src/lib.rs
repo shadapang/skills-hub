@@ -181,6 +181,7 @@ pub fn run() {
             commands::memory::memory_discover_import,
             commands::memory::luban_polish_skill,
             commands::memory::factors_list,
+            commands::evolution::evolution_batch_run,
             commands::memory::darwin_execute_plan,
             commands::memory::memory_imports_inventory,
             commands::cancel_current_operation

@@ -1849,6 +1849,7 @@ pub fn cancel_current_operation(cancel: State<'_, Arc<CancelToken>>) -> Result<(
 }
 
 pub mod memory;
+pub mod evolution;
 
 #[cfg(test)]
 #[path = "tests/commands.rs"]
