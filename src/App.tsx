@@ -408,8 +408,6 @@ function App() {
   const [qualityScoreBySkillId, setQualityScoreBySkillId] = useState<
     Record<string, number>
   >({})
-  const qualityScoreCount = Object.keys(qualityScoreBySkillId).length
-  void qualityScoreCount
 
   const loadQualityScores = useCallback(
     async (skillNames: string[]) => {
@@ -3511,6 +3509,7 @@ function App() {
               bulkMode={bulkMode}
               selectedSkillIds={bulkSelectedIds}
               viewMode={skillViewMode}
+              qualityScoreBySkillId={qualityScoreBySkillId}
               getGithubInfo={getGithubInfo}
               getSkillSourceLabel={getSkillSourceLabel}
               formatRelative={formatRelative}

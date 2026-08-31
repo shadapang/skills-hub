@@ -17,6 +17,7 @@ type SkillsListProps = {
   bulkMode: boolean
   selectedSkillIds: string[]
   viewMode: 'list' | 'cards'
+  qualityScoreBySkillId?: Record<string, number>
   getGithubInfo: (url: string | null | undefined) => GithubInfo | null
   getSkillSourceLabel: (skill: ManagedSkill) => string
   formatRelative: (ms: number | null | undefined) => string
@@ -42,6 +43,7 @@ const SkillsList = ({
   bulkMode,
   selectedSkillIds,
   viewMode,
+  qualityScoreBySkillId,
   getGithubInfo,
   getSkillSourceLabel,
   formatRelative,
@@ -110,6 +112,7 @@ const SkillsList = ({
               loading={loading}
               bulkMode={bulkMode}
               bulkSelected={selectedSkillSet.has(skill.id)}
+              score={qualityScoreBySkillId?.[skill.name]}
               getGithubInfo={getGithubInfo}
               getSkillSourceLabel={getSkillSourceLabel}
               formatRelative={formatRelative}
