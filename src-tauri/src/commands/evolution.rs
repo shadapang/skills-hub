@@ -19,6 +19,7 @@ use crate::core::central_repo::resolve_central_repo_path;
 use crate::core::darwin_engine::{self, Gene};
 use crate::core::luban::{self, PolishReport};
 use crate::core::skill_store::SkillStore;
+use std::fs;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -265,4 +266,53 @@ fn run_execute_one(
         reason: report.reason,
     });
     Ok(outcome)
+}
+
+// ── 静态质量分批量查询（feat/evolution-ui） ─────────────────────────────────
+
+#[derive(Debug, Serialize)]
+pub struct QualityScoreEntry {
+    pub skill: String,
+    pub score: u32,
+}
+
+/// Batch 9-dim ratchet quality score for a list of skill names.
+///
+/// Reads each `<central>/<skill_name>/SKILL.md`, runs `luban::quality_score`,
+/// and returns the score. Per-skill errors are isolated: a single missing or
+/// unreadable file does not abort the batch — that skill is simply absent
+/// from the returned vector. Designed for the GUI to populate the
+/// "quality score" column / card on startup; not part of the evolution
+/// pipeline itself.
+#[tauri::command]
+pub async fn compute_quality_scores(
+    app: tauri::AppHandle,
+    store: State<'_, SkillStore>,
+    skill_names: Vec<String>,
+) -> Result<Vec<QualityScoreEntry>, String> {
+    let central = resolve_central(&app, &store)?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out: Vec<QualityScoreEntry> = Vec::with_capacity(skill_names.len());
+        for name in skill_names {
+            if name.is_empty() {
+                continue;
+            }
+            let path = central.join(&name).join("SKILL.md");
+            match fs::read_to_string(&path) {
+                Ok(content) => out.push(QualityScoreEntry {
+                    skill: name,
+                    score: luban::quality_score(&content),
+                }),
+                Err(_) => {
+                    // 静默跳过：单个技能读不到不阻塞整批；GUI 端无分数显示即可
+                    continue;
+                }
+            }
+        }
+        Ok::<Vec<QualityScoreEntry>, anyhow::Error>(out)
+    })
+    .await
+    .map_err(|e| format!("{e:#}"))?
+    .map_err(|e| format!("{e:#}"))
 }

@@ -182,6 +182,7 @@ pub fn run() {
             commands::memory::luban_polish_skill,
             commands::memory::factors_list,
             commands::evolution::evolution_batch_run,
+            commands::evolution::compute_quality_scores,
             commands::memory::darwin_execute_plan,
             commands::memory::memory_imports_inventory,
             commands::cancel_current_operation
