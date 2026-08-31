@@ -63,6 +63,7 @@ export type ManagedSkill = {
     target_path: string
     synced_at?: number | null
   }[]
+  quality_score?: number
 }
 
 export type GitSkillCandidate = {
