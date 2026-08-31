@@ -26,6 +26,7 @@ import BulkDeleteModal from './components/skills/modals/BulkDeleteModal'
 import BulkSyncModal from './components/skills/modals/BulkSyncModal'
 import BulkTagsModal from './components/skills/modals/BulkTagsModal'
 import DeleteModal from './components/skills/modals/DeleteModal'
+import EvolutionResultModal from './components/skills/modals/EvolutionResultModal'
 import EditSkillTagsModal from './components/skills/modals/EditSkillTagsModal'
 import GitPickModal from './components/skills/modals/GitPickModal'
 import LocalPickModal from './components/skills/modals/LocalPickModal'
@@ -55,6 +56,7 @@ import {
 } from './components/skills/installScope'
 import type {
   AutoUpdateConfigDto,
+  EvolutionBatchReportDto,
   FeaturedSkillDto,
   GitSkillCandidate,
   GithubProxyConfigDto,
@@ -447,6 +449,11 @@ function App() {
     lastScoredNamesRef.current = signature
     void loadQualityScores(names)
   }, [isTauri, loadQualityScores, managedSkills])
+
+  // 进化合集（feat/evolution-ui 步骤 8）
+  const [evolutionOpen, setEvolutionOpen] = useState(false)
+  const [evolutionReport, setEvolutionReport] = useState<EvolutionBatchReportDto | null>(null)
+  const [evolutionRunning, setEvolutionRunning] = useState(false)
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -1247,6 +1254,73 @@ function App() {
     },
     [autoUpdateConfig?.enabled, invokeTauri, isTauri, t],
   )
+
+  const handleEvolve = useCallback(async () => {
+    if (bulkSelectedIds.length === 0) return
+    if (!isTauri) return
+    setEvolutionRunning(true)
+    setEvolutionOpen(true)
+    setEvolutionReport(null)
+    try {
+      const names = bulkSelectedNames
+      const report = await invokeTauri<EvolutionBatchReportDto>('evolution_batch_run', {
+        skillNames: names,
+        mode: 'polish',
+      })
+      setEvolutionReport(report)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setEvolutionOpen(false)
+    } finally {
+      setEvolutionRunning(false)
+    }
+  }, [bulkSelectedIds.length, bulkSelectedNames, invokeTauri, isTauri])
+
+  const handleFinalizeEvolution = useCallback(async () => {
+    if (evolutionReport) {
+      const accepted = evolutionReport.items
+        .filter((i) => i.accepted)
+        .map((i) => i.skill)
+      if (accepted.length > 0) {
+        await loadQualityScores(accepted)
+      }
+    }
+    setEvolutionOpen(false)
+    setEvolutionReport(null)
+    await loadManagedSkills()
+  }, [evolutionReport, loadManagedSkills, loadQualityScores])
+
+  const handleImportPrompt = useCallback(
+    async (kind: 'darwin' | 'luban' | 'evosuite') => {
+      if (!isTauri) return
+      const nameMap: Record<typeof kind, string> = {
+        darwin: 'darwin-9d-prompt.md',
+        luban: 'luban-prompt.md',
+        evosuite: 'evosuite-prompt.md',
+      }
+      const name = nameMap[kind]
+      try {
+        let existing = ''
+        try {
+          existing = await invokeTauri<string>('memory_read_page', { name })
+        } catch {
+          existing = ''
+        }
+        const content =
+          existing && existing.trim().length > 0
+            ? existing
+            : `---\ntitle: ${kind}\ncreated: ${new Date()
+                .toISOString()
+                .slice(0, 10)}\nstatus: stub\n---\n# ${kind}\n\n<!-- TODO: 从 ~/.skillshub/skills/skill-evolution-suite/ 复制完整提示词 -->\n`
+        await invokeTauri('memory_write_page', { name, content })
+        setSuccessToastMessage(t('memory.evolution.imported', { kind, path: name }))
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    },
+    [invokeTauri, isTauri, t],
+  )
+
   const handleTriggerAutoUpdateTaskNow = useCallback(async () => {
     if (!isTauri || autoUpdateTriggering) return
     const triggeredAt = Date.now()
@@ -3501,6 +3575,8 @@ function App() {
               onManageTags={handleOpenTagsPage}
               onToggleBulkMode={handleToggleBulkMode}
               onViewModeChange={setSkillViewMode}
+              onEvolveSelected={handleEvolve}
+              onImportPrompt={handleImportPrompt}
               t={t}
             />
             <SkillsList
@@ -3772,6 +3848,18 @@ function App() {
         skillNames={bulkSelectedNames}
         onRequestClose={handleCloseBulkDelete}
         onConfirm={handleConfirmBulkDelete}
+        t={t}
+      />
+
+      <EvolutionResultModal
+        open={evolutionOpen}
+        running={evolutionRunning}
+        report={evolutionReport}
+        onClose={() => {
+          if (evolutionRunning) return
+          setEvolutionOpen(false)
+        }}
+        onFinalize={handleFinalizeEvolution}
         t={t}
       />
 
