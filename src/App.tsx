@@ -3490,6 +3490,8 @@ function App() {
               bulkMode={bulkMode}
               bulkSelectedCount={bulkSelectedIds.length}
               viewMode={skillViewMode}
+              selectionCount={bulkSelectedIds.length}
+              canEvolve={bulkMode && bulkSelectedIds.length > 0}
               onSortChange={handleSortChange}
               onSearchChange={handleSearchChange}
               onScopeFilterChange={handleScopeFilterChange}
