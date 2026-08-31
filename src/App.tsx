@@ -405,12 +405,50 @@ function App() {
     }
   }, [invokeTauri])
 
+  const [qualityScoreBySkillId, setQualityScoreBySkillId] = useState<
+    Record<string, number>
+  >({})
+  const qualityScoreCount = Object.keys(qualityScoreBySkillId).length
+  void qualityScoreCount
+
+  const loadQualityScores = useCallback(
+    async (skillNames: string[]) => {
+      if (!isTauri) return
+      if (skillNames.length === 0) return
+      try {
+        const result = await invokeTauri<{ skill: string; score: number }[]>(
+          'compute_quality_scores',
+          { skillNames },
+        )
+        if (result.length === 0) return
+        setQualityScoreBySkillId((prev) => {
+          const next = { ...prev }
+          for (const entry of result) {
+            next[entry.skill] = entry.score
+          }
+          return next
+        })
+      } catch {
+        // Silent — quality score is a passive indicator; failures shouldn't block startup.
+      }
+    },
+    [invokeTauri, isTauri],
+  )
+
+  const lastScoredNamesRef = useRef<string>('')
+
   useEffect(() => {
-    if (isTauri) {
-      loadManagedSkills()
-      loadTags()
+    if (!isTauri) return
+    const names = managedSkills.map((s) => s.name)
+    if (names.length === 0) {
+      lastScoredNamesRef.current = ''
+      return
     }
-  }, [isTauri, loadManagedSkills, loadTags])
+    const signature = names.join('\u0001')
+    if (signature === lastScoredNamesRef.current) return
+    lastScoredNamesRef.current = signature
+    void loadQualityScores(names)
+  }, [isTauri, loadQualityScores, managedSkills])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
