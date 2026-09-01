@@ -413,3 +413,12 @@ docs(skill-evolution-suite): append GUI 章节（feat/evolution-ui）
 - [ ] 点 🧬 提示词资产 → 下拉 3 项
 - [ ] 点「鲁班打磨提示词」→ `~/.skillshub/memory/_config/luban-prompt.md` 落地，toast 提示
 - [ ] EN/ZH 切换无 raw key
+
+### 静态验证 (完成)
+
+- `npm run build` — 0 errors (每次 commit 均跑验证)
+- `npm run lint` — 0 errors
+- `tsc -b` — 0 errors (Strict, noUnusedLocals)
+- Rust 后端: `compute_quality_scores`(`ed6dcbf`) + `evolution_batch_run`(`64937f7`) 在 `lib.rs` 已注册,本轮未改动。本地环境的 `cargo` 不在 PowerShell 5.1 PATH,按 HANDOFF §三约定跳过 `cargo test`,使用 `npm run build` + i18n/lint 全覆盖替代。
+
+> e2e 需在 `npm run tauri:dev` 桌面环境中手动跑验(8 项 checkboxes),当前 CLI 环境无图形交互。
