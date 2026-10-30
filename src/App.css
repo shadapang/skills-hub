@@ -115,7 +115,7 @@
 
 .skills-main {
   flex: 1;
-  overflow: hidden;
+  overflow-y: auto;
   background: var(--bg-app);
   display: flex;
   flex-direction: column;
@@ -4799,3 +4799,203 @@
     flex-direction: column;
   }
 }
+
+/* ── Memory Page (自进化技能中枢 V0.1) ── */
+.memory-page { padding: 24px 32px; max-width: 1100px; }
+.memory-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.memory-header h2 { display: flex; align-items: center; gap: 8px; font-size: 18px; margin: 0; }
+.memory-actions { display: flex; gap: 8px; }
+.memory-actions button, .memory-init-card button {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--border-subtle); background: var(--bg-app); color: var(--text-secondary);
+}
+.memory-actions button:hover, .memory-init-card button:hover { color: var(--accent-primary); border-color: var(--accent-primary); }
+.memory-error { padding: 8px 12px; border-radius: 8px; background: rgba(220, 60, 60, 0.15); color: var(--text-secondary); margin-bottom: 12px; }
+.memory-warning { padding: 8px 12px; border-radius: 8px; background: var(--accent-soft-bg); color: var(--text-secondary); margin-bottom: 12px; }
+.memory-report { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-subtle); color: var(--text-tertiary); margin-bottom: 12px; }
+.memory-init-card { padding: 32px; text-align: center; border: 1px dashed var(--border-subtle); border-radius: 12px; margin-bottom: 16px; }
+.memory-init-card button { margin-top: 12px; }
+.memory-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.memory-pages ul, .memory-diary ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.memory-pages li button {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  padding: 8px 10px; border: none; border-radius: 8px; cursor: pointer;
+  background: transparent; color: var(--text-secondary);
+}
+.memory-pages li button:hover { background: var(--accent-soft-bg); }
+.memory-pages li.editing button { background: var(--accent-soft-bg); color: var(--accent-primary); }
+.memory-pages li button em { margin-left: auto; font-style: normal; color: var(--text-tertiary); }
+.memory-pages li.missing button { opacity: 0.5; }
+.memory-diary-filter input {
+  width: 100%; padding: 6px 10px; border-radius: 8px; margin-top: 8px;
+  border: 1px solid var(--border-subtle); background: var(--bg-app); color: var(--text-secondary);
+}
+.memory-diary li {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 13px;
+}
+.memory-diary-date { color: var(--text-tertiary); }
+.memory-diary-agent { font-weight: 600; }
+.memory-diary-skills { color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-diary-bad { color: #d33; font-weight: 700; }
+.memory-empty { color: var(--text-tertiary); }
+.memory-editor-overlay {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5);
+  display: flex; align-items: center; justify-content: center; z-index: 100;
+}
+.memory-editor { width: 720px; max-width: 90vw; height: 70vh; display: flex; flex-direction: column;
+  background: var(--bg-header); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 16px; }
+.memory-editor-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.memory-editor-head button { margin-left: 8px; padding: 5px 10px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--border-subtle); background: var(--bg-app); color: var(--text-secondary);
+  display: inline-flex; align-items: center; gap: 6px; }
+.memory-editor textarea {
+  flex: 1; resize: none; border-radius: 8px; padding: 12px;
+  border: 1px solid var(--border-subtle); background: var(--bg-app); color: var(--text-secondary);
+  font-family: monospace; font-size: 13px; line-height: 1.5;
+}
+.memory-loading { color: var(--text-tertiary); margin-top: 12px; }
+
+/* 因子表排版 v2：类别并入首列、留白、筛选按钮 */
+.memory-section-head { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 8px; }
+.memory-section-head h3 { margin: 0; font-size: 15px; }
+.memory-factor-filter { display: flex; gap: 6px; flex-wrap: wrap; }
+.memory-factor-filter button {
+  padding: 3px 10px; border-radius: 999px; cursor: pointer; font-size: 12px;
+  border: 1px solid var(--border-subtle); background: var(--bg-app); color: var(--text-tertiary);
+}
+.memory-factor-filter button.active { color: var(--accent-primary); border-color: var(--accent-primary); }
+.memory-factors table { margin-top: 4px; }
+.memory-factors th, .memory-factors td { padding: 7px 12px; }
+.memory-factors th.col-value, .memory-factors td.col-value { max-width: 420px; }
+.memory-factor-class {
+  display: inline-block; padding: 1px 8px; margin-right: 8px; border-radius: 999px;
+  background: var(--accent-soft-bg); color: var(--accent-primary); font-size: 11px;
+}
+
+/* 记忆来源卡片 */
+.memory-sources { margin-top: 20px; }
+.memory-sources h3 { margin: 0 0 10px; font-size: 15px; }
+.memory-source-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.memory-source-card { border: 1px solid var(--border-subtle); border-radius: 12px; padding: 12px 14px; background: var(--bg-header); }
+.memory-source-head { display: flex; align-items: baseline; justify-content: space-between; }
+.memory-source-head span { color: var(--text-tertiary); font-size: 12px; }
+.memory-source-origins { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.memory-source-origins code {
+  font-size: 11px; padding: 2px 6px; border-radius: 6px;
+  background: var(--accent-soft-bg); color: var(--text-tertiary);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.memory-source-card button {
+  margin-top: 6px; padding: 3px 10px; border-radius: 6px; cursor: pointer; font-size: 12px;
+  border: 1px solid var(--border-subtle); background: var(--bg-app); color: var(--text-secondary);
+}
+.memory-source-files { list-style: none; margin: 8px 0 0; padding: 0; max-height: 260px; overflow-y: auto; }
+.memory-source-files li { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 12px; color: var(--text-secondary); }
+.memory-source-files li span:not(.memory-diary-date) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-source-files em { font-style: normal; color: var(--text-tertiary); }
+
+/* 质量分（9 维棘轮）—— 步骤 4 */
+.score-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 12px; border-top: 1px solid var(--border-subtle);
+  background: var(--bg-header); font-size: 12px;
+}
+.score-row .score-label { color: var(--text-secondary); white-space: nowrap; }
+.score-row .score-bar { flex: 1; height: 6px; background: var(--border-subtle); border-radius: 3px; overflow: hidden; }
+.score-row .score-bar-fill { height: 100%; transition: width 0.25s ease; }
+.score-row .score-bar-fill.high { background: var(--status-success); }
+.score-row .score-bar-fill.mid { background: var(--status-warning); }
+.score-row .score-bar-fill.low { background: #dc2626; }
+[data-theme="dark"] .score-row .score-bar-fill.low { background: #f87171; }
+.score-row .score-value { font-weight: 600; color: var(--text-primary); min-width: 28px; text-align: right; }
+.score-row .score-meta { color: var(--text-tertiary); white-space: nowrap; font-size: 11px; }
+
+/* 进化按钮 + 提示词资产下拉 —— 步骤 6 */
+.btn.btn-evolve {
+  background: linear-gradient(180deg, #ff8a45, #ff6a25);
+  color: #fff;
+  border: 1px solid #d4541a;
+  box-shadow: 0 1px 2px rgba(255, 122, 61, 0.25);
+  display: inline-flex; align-items: center; gap: 5px;
+  font-weight: 500;
+}
+.btn.btn-evolve:hover:not(:disabled) { filter: brightness(1.08); }
+.btn.btn-evolve:disabled { background: var(--bg-element-hover); color: var(--text-tertiary); border-color: var(--border-subtle); box-shadow: none; cursor: not-allowed; }
+.btn.btn-evolve .badge { background: rgba(0, 0, 0, 0.25); padding: 0 5px; border-radius: 8px; font-size: 10px; }
+.btn.btn-evolve .evolve-icon { font-size: 13px; line-height: 1; }
+.btn.btn-import {
+  background: linear-gradient(180deg, #2a2030, #1a1420);
+  color: #a78bfa;
+  border: 1px solid #5a3a7a;
+  display: inline-flex; align-items: center; gap: 5px;
+  font-weight: 500;
+}
+.btn.btn-import:hover { background: linear-gradient(180deg, #3a2840, #2a1a30); }
+.btn.btn-import .import-icon { font-size: 13px; line-height: 1; }
+.has-menu { position: relative; display: inline-flex; }
+.has-menu .menu {
+  position: absolute; top: calc(100% + 4px); right: 0;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  min-width: 240px; padding: 4px;
+  z-index: 50;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  display: block;
+}
+.has-menu .menu-item {
+  display: block; width: 100%; text-align: left;
+  padding: 7px 10px; border-radius: 4px; cursor: pointer;
+  font-size: 12px; color: var(--text-secondary);
+  background: transparent; border: 0;
+}
+.has-menu .menu-item:hover { background: var(--bg-element-hover); color: var(--text-primary); }
+.has-menu .menu-sep { height: 1px; background: var(--border-subtle); margin: 4px 0; }
+
+/* 进化结果 Modal —— 步骤 7 */
+.evolution-result-modal { max-width: 640px; width: 90vw; }
+.evolution-modal-subtitle { font-size: 12px; color: var(--text-tertiary); margin-top: 4px; }
+.evolution-running { padding: 24px 0; text-align: center; color: var(--text-secondary); font-size: 13px; }
+.evolution-steps { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.evolution-steps .step {
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-element-hover);
+  padding: 8px 12px;
+}
+.evolution-steps .step-head { display: flex; align-items: center; gap: 10px; }
+.evolution-steps .step-num {
+  width: 22px; height: 22px; border-radius: 50%;
+  background: var(--bg-panel); color: var(--text-secondary);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 600;
+  border: 1px solid var(--border-subtle);
+}
+.evolution-steps .step-title { font-size: 13px; color: var(--text-primary); flex: 1; }
+.evolution-steps .step-stats { display: inline-flex; gap: 6px; }
+.evolution-steps .step-pill {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 7px; border-radius: 999px;
+  font-size: 11px; line-height: 1.4;
+}
+.evolution-steps .step-pill.ok { background: var(--success-soft-bg); color: var(--status-success); border: 1px solid var(--success-soft-border); }
+.evolution-steps .step-pill.fail { background: var(--danger-soft-bg); color: var(--status-error); border: 1px solid var(--danger-soft-border); }
+.evolution-steps .step-pill.waiting { background: var(--bg-panel); color: var(--text-tertiary); border: 1px solid var(--border-subtle); }
+.evolution-items { border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.evolution-items-head { font-size: 12px; color: var(--text-tertiary); margin-bottom: 6px; }
+.evolution-items ul { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; }
+.evolution-items li { display: grid; grid-template-columns: 22px 1.4fr 0.8fr 2fr; gap: 8px; align-items: center; padding: 4px 0; font-size: 12px; border-bottom: 1px dashed var(--border-subtle); }
+.evolution-items li:last-child { border-bottom: 0; }
+.evolution-items .ev-pill {
+  width: 18px; height: 18px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #fff;
+}
+.evolution-items .ev-pill.accepted { background: var(--status-success); }
+.evolution-items .ev-pill.rejected { background: var(--status-warning); }
+.evolution-items .ev-pill.errored { background: var(--status-error); }
+.evolution-items .ev-skill { font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evolution-items .ev-score { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.evolution-items .ev-reason { color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

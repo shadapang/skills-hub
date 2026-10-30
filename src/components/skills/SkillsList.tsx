@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { MessageCircle } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import type { ManagedSkill, OnboardingPlan, ToolOption } from './types'
@@ -17,6 +17,7 @@ type SkillsListProps = {
   bulkMode: boolean
   selectedSkillIds: string[]
   viewMode: 'list' | 'cards'
+  qualityScoreBySkillId?: Record<string, number>
   getGithubInfo: (url: string | null | undefined) => GithubInfo | null
   getSkillSourceLabel: (skill: ManagedSkill) => string
   formatRelative: (ms: number | null | undefined) => string
@@ -34,6 +35,9 @@ type SkillsListProps = {
   t: TFunction
 }
 
+type SortKey = 'updated' | 'name' | 'score'
+type SortDir = 'asc' | 'desc'
+
 const SkillsList = ({
   plan,
   visibleSkills,
@@ -42,6 +46,7 @@ const SkillsList = ({
   bulkMode,
   selectedSkillIds,
   viewMode,
+  qualityScoreBySkillId,
   getGithubInfo,
   getSkillSourceLabel,
   formatRelative,
@@ -59,6 +64,38 @@ const SkillsList = ({
   t,
 }: SkillsListProps) => {
   const selectedSkillSet = new Set(selectedSkillIds)
+  const [sortKey, setSortKey] = useState<SortKey>('updated')
+  const [sortDir, setSortDir] = useState<SortDir>('desc')
+
+  const sortedSkills = useMemo(() => {
+    const scoreFor = (name: string): number => qualityScoreBySkillId?.[name] ?? -1
+    const dir = sortDir === 'asc' ? 1 : -1
+    return [...visibleSkills].sort((a, b) => {
+      if (sortKey === 'score') {
+        const diff = scoreFor(a.name) - scoreFor(b.name)
+        if (diff !== 0) return diff * dir
+      }
+      if (sortKey === 'name') {
+        return a.name.localeCompare(b.name) * dir
+      }
+      // updated fallback
+      return ((b.updated_at ?? 0) - (a.updated_at ?? 0)) * (sortKey === 'updated' ? 1 : dir)
+    })
+  }, [visibleSkills, qualityScoreBySkillId, sortKey, sortDir])
+
+  const handleHeaderClick = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+    } else {
+      setSortKey(key)
+      setSortDir(key === 'updated' ? 'desc' : 'desc')
+    }
+  }
+
+  const sortIndicator = (key: SortKey) => {
+    if (sortKey !== key) return null
+    return <span className="sort-arrow">{sortDir === 'asc' ? '▲' : '▼'}</span>
+  }
 
   return (
     <div
@@ -98,35 +135,63 @@ const SkillsList = ({
         </div>
       ) : null}
 
-      {visibleSkills.length === 0 ? (
+      {sortedSkills.length === 0 ? (
         <div className="empty">{t('skillsEmpty')}</div>
       ) : (
-        <div className={`skills-table ${viewMode}-view`}>
-          {visibleSkills.map((skill) => (
-            <SkillCard
-              key={skill.id}
-              skill={skill}
-              installedTools={installedTools}
-              loading={loading}
-              bulkMode={bulkMode}
-              bulkSelected={selectedSkillSet.has(skill.id)}
-              getGithubInfo={getGithubInfo}
-              getSkillSourceLabel={getSkillSourceLabel}
-              formatRelative={formatRelative}
-              onUpdate={onUpdateSkill}
-              onDelete={onDeleteSkill}
-              onToggleEnabled={onToggleSkillEnabled}
-              onToggleTool={onToggleTool}
-              onOpenScope={onOpenScope}
-              onOpenDetail={onOpenDetail}
-              onEditTags={onEditTags}
-              onToggleBulkSelection={onToggleBulkSelection}
-              getSkillScope={getSkillScope}
-              getSkillProjects={getSkillProjects}
-              t={t}
-            />
-          ))}
-        </div>
+        <>
+          {viewMode === 'list' ? (
+            <div
+              className="skills-list-header"
+              role="row"
+              aria-label={t('memory.evolution.scoreLabel')}
+            >
+              <div className="col-identity" role="columnheader">
+                <button type="button" onClick={() => handleHeaderClick('name')}>
+                  {t('allSkills')} {sortIndicator('name')}
+                </button>
+              </div>
+              <div className="col-meta" role="columnheader">
+                <button type="button" onClick={() => handleHeaderClick('updated')}>
+                  {t('updatedAt')} {sortIndicator('updated')}
+                </button>
+              </div>
+              <div className="col-score" role="columnheader">
+                <button type="button" onClick={() => handleHeaderClick('score')}>
+                  {t('memory.evolution.scoreLabel')} {sortIndicator('score')}
+                </button>
+              </div>
+              <div className="col-toggle" />
+              <div className="col-actions" role="columnheader" />
+            </div>
+          ) : null}
+          <div className={`skills-table ${viewMode}-view`}>
+            {sortedSkills.map((skill) => (
+              <SkillCard
+                key={skill.id}
+                skill={skill}
+                installedTools={installedTools}
+                loading={loading}
+                bulkMode={bulkMode}
+                bulkSelected={selectedSkillSet.has(skill.id)}
+                score={qualityScoreBySkillId?.[skill.name]}
+                getGithubInfo={getGithubInfo}
+                getSkillSourceLabel={getSkillSourceLabel}
+                formatRelative={formatRelative}
+                onUpdate={onUpdateSkill}
+                onDelete={onDeleteSkill}
+                onToggleEnabled={onToggleSkillEnabled}
+                onToggleTool={onToggleTool}
+                onOpenScope={onOpenScope}
+                onOpenDetail={onOpenDetail}
+                onEditTags={onEditTags}
+                onToggleBulkSelection={onToggleBulkSelection}
+                getSkillScope={getSkillScope}
+                getSkillProjects={getSkillProjects}
+                t={t}
+              />
+            ))}
+          </div>
+        </>
       )}
     </div>
   )

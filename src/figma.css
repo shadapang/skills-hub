@@ -409,6 +409,32 @@
   gap: 10px;
 }
 .skills-table.list-view { grid-template-columns: 1fr; gap: 8px; }
+
+.skills-list-header {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.35fr) minmax(120px, .8fr) minmax(155px, 1fr) 40px 94px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  border-bottom: 1px solid var(--border-subtle);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.skills-list-header .col-identity,
+.skills-list-header .col-meta,
+.skills-list-header .col-score,
+.skills-list-header .col-actions { min-width: 0; overflow: hidden; }
+.skills-list-header button {
+  background: none; border: 0; padding: 0; margin: 0;
+  color: inherit; font: inherit; cursor: pointer;
+  text-transform: inherit; letter-spacing: inherit;
+  display: inline-flex; align-items: center; gap: 4px;
+}
+.skills-list-header button:hover { color: var(--text-primary); }
+.skills-list-header .sort-arrow { font-size: 9px; opacity: 0.8; }
 .skill-card {
   min-width: 0;
   min-height: 154px;
@@ -526,8 +552,8 @@
 .list-view .skill-card {
   min-height: 70px;
   display: grid;
-  grid-template-columns: minmax(180px, 1.35fr) minmax(120px, .8fr) minmax(155px, 1fr) 40px 94px;
-  grid-template-areas: 'identity meta tools toggle actions';
+  grid-template-columns: minmax(180px, 1.35fr) minmax(120px, .8fr) minmax(120px, .8fr) minmax(155px, 1fr) 40px 94px;
+  grid-template-areas: 'identity meta score tools toggle actions';
   align-items: center;
   gap: 8px;
   padding: 9px 12px;
@@ -538,6 +564,15 @@
 .list-view .skill-card-footer { display: contents; }
 .list-view .skill-identity { grid-area: identity; }
 .list-view .skill-card-meta { grid-area: meta; overflow: hidden; }
+.list-view .score-row {
+  grid-area: score;
+  border-top: 0;
+  background: transparent;
+  padding: 0;
+  gap: 6px;
+}
+.list-view .score-row .score-label { display: none; }
+.list-view .score-row .score-meta { display: none; }
 .list-view .skill-tools-block {
   grid-area: tools;
   min-height: 34px;

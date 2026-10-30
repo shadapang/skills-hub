@@ -26,6 +26,7 @@ import BulkDeleteModal from './components/skills/modals/BulkDeleteModal'
 import BulkSyncModal from './components/skills/modals/BulkSyncModal'
 import BulkTagsModal from './components/skills/modals/BulkTagsModal'
 import DeleteModal from './components/skills/modals/DeleteModal'
+import EvolutionResultModal from './components/skills/modals/EvolutionResultModal'
 import EditSkillTagsModal from './components/skills/modals/EditSkillTagsModal'
 import GitPickModal from './components/skills/modals/GitPickModal'
 import LocalPickModal from './components/skills/modals/LocalPickModal'
@@ -33,6 +34,7 @@ import ImportModal from './components/skills/modals/ImportModal'
 import NewToolsModal from './components/skills/modals/NewToolsModal'
 import ScopeSyncModal from './components/skills/modals/ScopeSyncModal'
 import SharedDirModal from './components/skills/modals/SharedDirModal'
+import MemoryPage from './components/skills/MemoryPage'
 import SettingsPage from './components/skills/SettingsPage'
 import ToolsPage from './components/skills/ToolsPage'
 import UpdatesPage from './components/skills/UpdatesPage'
@@ -54,6 +56,7 @@ import {
 } from './components/skills/installScope'
 import type {
   AutoUpdateConfigDto,
+  EvolutionBatchReportDto,
   FeaturedSkillDto,
   GitSkillCandidate,
   GithubProxyConfigDto,
@@ -77,7 +80,7 @@ type SkillScopeState = Record<
   }
 >
 
-type ActiveView = 'myskills' | 'explore' | 'detail' | 'settings' | 'manage'
+type ActiveView = 'myskills' | 'explore' | 'detail' | 'settings' | 'manage' | 'memory'
 type ManagementTab = 'tags' | 'tools' | 'updates'
 type UpdaterProxyOptions = { proxy?: string }
 type UpdaterDownloadOptions = DownloadOptions & UpdaterProxyOptions
@@ -404,12 +407,53 @@ function App() {
     }
   }, [invokeTauri])
 
+  const [qualityScoreBySkillId, setQualityScoreBySkillId] = useState<
+    Record<string, number>
+  >({})
+
+  const loadQualityScores = useCallback(
+    async (skillNames: string[]) => {
+      if (!isTauri) return
+      if (skillNames.length === 0) return
+      try {
+        const result = await invokeTauri<{ skill: string; score: number }[]>(
+          'compute_quality_scores',
+          { skillNames },
+        )
+        if (result.length === 0) return
+        setQualityScoreBySkillId((prev) => {
+          const next = { ...prev }
+          for (const entry of result) {
+            next[entry.skill] = entry.score
+          }
+          return next
+        })
+      } catch {
+        // Silent — quality score is a passive indicator; failures shouldn't block startup.
+      }
+    },
+    [invokeTauri, isTauri],
+  )
+
+  const lastScoredNamesRef = useRef<string>('')
+
   useEffect(() => {
-    if (isTauri) {
-      loadManagedSkills()
-      loadTags()
+    if (!isTauri) return
+    const names = managedSkills.map((s) => s.name)
+    if (names.length === 0) {
+      lastScoredNamesRef.current = ''
+      return
     }
-  }, [isTauri, loadManagedSkills, loadTags])
+    const signature = names.join('\u0001')
+    if (signature === lastScoredNamesRef.current) return
+    lastScoredNamesRef.current = signature
+    void loadQualityScores(names)
+  }, [isTauri, loadQualityScores, managedSkills])
+
+  // 进化合集（feat/evolution-ui 步骤 8）
+  const [evolutionOpen, setEvolutionOpen] = useState(false)
+  const [evolutionReport, setEvolutionReport] = useState<EvolutionBatchReportDto | null>(null)
+  const [evolutionRunning, setEvolutionRunning] = useState(false)
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -1210,6 +1254,73 @@ function App() {
     },
     [autoUpdateConfig?.enabled, invokeTauri, isTauri, t],
   )
+
+  const handleEvolve = useCallback(async () => {
+    if (bulkSelectedIds.length === 0) return
+    if (!isTauri) return
+    setEvolutionRunning(true)
+    setEvolutionOpen(true)
+    setEvolutionReport(null)
+    try {
+      const names = bulkSelectedNames
+      const report = await invokeTauri<EvolutionBatchReportDto>('evolution_batch_run', {
+        skillNames: names,
+        mode: 'polish',
+      })
+      setEvolutionReport(report)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setEvolutionOpen(false)
+    } finally {
+      setEvolutionRunning(false)
+    }
+  }, [bulkSelectedIds.length, bulkSelectedNames, invokeTauri, isTauri])
+
+  const handleFinalizeEvolution = useCallback(async () => {
+    if (evolutionReport) {
+      const accepted = evolutionReport.items
+        .filter((i) => i.accepted)
+        .map((i) => i.skill)
+      if (accepted.length > 0) {
+        await loadQualityScores(accepted)
+      }
+    }
+    setEvolutionOpen(false)
+    setEvolutionReport(null)
+    await loadManagedSkills()
+  }, [evolutionReport, loadManagedSkills, loadQualityScores])
+
+  const handleImportPrompt = useCallback(
+    async (kind: 'darwin' | 'luban' | 'evosuite') => {
+      if (!isTauri) return
+      const nameMap: Record<typeof kind, string> = {
+        darwin: 'darwin-9d-prompt.md',
+        luban: 'luban-prompt.md',
+        evosuite: 'evosuite-prompt.md',
+      }
+      const name = nameMap[kind]
+      try {
+        let existing = ''
+        try {
+          existing = await invokeTauri<string>('memory_read_page', { name })
+        } catch {
+          existing = ''
+        }
+        const content =
+          existing && existing.trim().length > 0
+            ? existing
+            : `---\ntitle: ${kind}\ncreated: ${new Date()
+                .toISOString()
+                .slice(0, 10)}\nstatus: stub\n---\n# ${kind}\n\n<!-- TODO: 从 ~/.skillshub/skills/skill-evolution-suite/ 复制完整提示词 -->\n`
+        await invokeTauri('memory_write_page', { name, content })
+        setSuccessToastMessage(t('memory.evolution.imported', { kind, path: name }))
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    },
+    [invokeTauri, isTauri, t],
+  )
+
   const handleTriggerAutoUpdateTaskNow = useCallback(async () => {
     if (!isTauri || autoUpdateTriggering) return
     const triggeredAt = Date.now()
@@ -3367,6 +3478,11 @@ function App() {
     setActiveView('manage')
   }
 
+  const handleOpenMemory = () => {
+    setShowAddModal(false)
+    setActiveView('memory')
+  }
+
   return (
     <div className={`skills-app${isTauri ? ' is-tauri' : ''}${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       <Toaster
@@ -3397,6 +3513,7 @@ function App() {
         collapsed={sidebarCollapsed}
         onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
         onOpenSettings={handleOpenSettings}
+        onOpenMemory={handleOpenMemory}
         onOpenUpdate={handleOpenUpdate}
         onViewChange={handleViewChange}
         onManagementTabChange={handleManagementTabChange}
@@ -3447,6 +3564,8 @@ function App() {
               bulkMode={bulkMode}
               bulkSelectedCount={bulkSelectedIds.length}
               viewMode={skillViewMode}
+              selectionCount={bulkSelectedIds.length}
+              canEvolve={bulkMode && bulkSelectedIds.length > 0}
               onSortChange={handleSortChange}
               onSearchChange={handleSearchChange}
               onScopeFilterChange={handleScopeFilterChange}
@@ -3456,6 +3575,8 @@ function App() {
               onManageTags={handleOpenTagsPage}
               onToggleBulkMode={handleToggleBulkMode}
               onViewModeChange={setSkillViewMode}
+              onEvolveSelected={handleEvolve}
+              onImportPrompt={handleImportPrompt}
               t={t}
             />
             <SkillsList
@@ -3466,6 +3587,7 @@ function App() {
               bulkMode={bulkMode}
               selectedSkillIds={bulkSelectedIds}
               viewMode={skillViewMode}
+              qualityScoreBySkillId={qualityScoreBySkillId}
               getGithubInfo={getGithubInfo}
               getSkillSourceLabel={getSkillSourceLabel}
               formatRelative={formatRelative}
@@ -3610,6 +3732,8 @@ function App() {
               )}
             </div>
           </div>
+        ) : activeView === 'memory' ? (
+          <MemoryPage invokeTauri={invokeTauri} t={t} />
         ) : activeView === 'settings' ? (
           <SettingsPage
             isTauri={isTauri}
@@ -3724,6 +3848,18 @@ function App() {
         skillNames={bulkSelectedNames}
         onRequestClose={handleCloseBulkDelete}
         onConfirm={handleConfirmBulkDelete}
+        t={t}
+      />
+
+      <EvolutionResultModal
+        open={evolutionOpen}
+        running={evolutionRunning}
+        report={evolutionReport}
+        onClose={() => {
+          if (evolutionRunning) return
+          setEvolutionOpen(false)
+        }}
+        onFinalize={handleFinalizeEvolution}
         t={t}
       />
 

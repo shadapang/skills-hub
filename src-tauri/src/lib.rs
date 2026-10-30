@@ -1,5 +1,5 @@
 mod commands;
-mod core;
+pub mod core;
 
 use std::sync::Arc;
 
@@ -109,6 +109,14 @@ pub fn run() {
                 }
             });
 
+            // 记忆系统每日调度（T2 评估，默认 08:30；T1 提醒数据由 GUI 实时查询）
+            match core::central_repo::resolve_central_repo_path(app.handle(), &store) {
+                Ok(central_path) => {
+                    core::memory_store::spawn_daily_scheduler(central_path, store.clone());
+                }
+                Err(err) => log::warn!("memory scheduler disabled: {err:#}"),
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -162,6 +170,21 @@ pub fn run() {
             commands::search_skills_online,
             commands::list_skill_files,
             commands::read_skill_file,
+            commands::memory::memory_status,
+            commands::memory::memory_init,
+            commands::memory::memory_read_page,
+            commands::memory::memory_write_page,
+            commands::memory::diary_append_note,
+            commands::memory::diary_list,
+            commands::memory::diary_rescan,
+            commands::memory::memory_run_evaluation_now,
+            commands::memory::memory_discover_import,
+            commands::memory::luban_polish_skill,
+            commands::memory::factors_list,
+            commands::evolution::evolution_batch_run,
+            commands::evolution::compute_quality_scores,
+            commands::memory::darwin_execute_plan,
+            commands::memory::memory_imports_inventory,
             commands::cancel_current_operation
         ])
         .on_window_event(|window, event| {

@@ -63,6 +63,7 @@ export type ManagedSkill = {
     target_path: string
     synced_at?: number | null
   }[]
+  quality_score?: number
 }
 
 export type GitSkillCandidate = {
@@ -169,6 +170,28 @@ export type AutoUpdateSkillProgressDto = {
   skill_id: string
   name: string
   reason?: string | null
+}
+
+export type EvolutionItemReportDto = {
+  skill: string
+  mode: string
+  ok: boolean
+  accepted: boolean
+  old_score?: number | null
+  new_score?: number | null
+  backup?: string | null
+  reason: string
+}
+
+export type EvolutionBatchReportDto = {
+  mode: string
+  total: number
+  executed: number
+  accepted: number
+  rejected: number
+  errored: number
+  llm_configured: boolean
+  items: EvolutionItemReportDto[]
 }
 
 export type AutoUpdateProgressSnapshotDto = {

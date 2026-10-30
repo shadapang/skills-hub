@@ -1384,7 +1384,20 @@ pub async fn import_existing_skill(
         let source = std::path::Path::new(&sourcePath);
         // Validate SKILL.md exists before importing (fixes #8: prevents importing
         // directories that were "discovered" but lack a valid SKILL.md).
+        // 技能集合目录（evox/hermes 等 Agent 技能库软链）单独提示，不当天书错误抛出。
         if !source.join("SKILL.md").exists() {
+            let collection = std::fs::read_dir(source)
+                .map(|rd| {
+                    rd.flatten()
+                        .filter(|e| e.path().join("SKILL.md").is_file())
+                        .count()
+                })
+                .unwrap_or(0);
+            if collection > 0 {
+                anyhow::bail!(
+                    "SKILL_COLLECTION|该目录是技能集合（含 {collection} 个子技能），请展开后选择具体技能导入"
+                );
+            }
             anyhow::bail!("SKILL_INVALID|missing_skill_md");
         }
         let result = install_local_skill(&app, &store, source, name)?;
@@ -1834,6 +1847,9 @@ pub fn cancel_current_operation(cancel: State<'_, Arc<CancelToken>>) -> Result<(
     cancel.cancel();
     Ok(())
 }
+
+pub mod memory;
+pub mod evolution;
 
 #[cfg(test)]
 #[path = "tests/commands.rs"]

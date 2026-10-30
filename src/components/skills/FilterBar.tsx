@@ -15,6 +15,8 @@ type FilterBarProps = {
   bulkMode: boolean
   bulkSelectedCount: number
   viewMode: 'list' | 'cards'
+  selectionCount?: number
+  canEvolve?: boolean
   onSortChange: (value: 'updated' | 'name') => void
   onSearchChange: (value: string) => void
   onScopeFilterChange: (value: 'all' | 'global' | 'project') => void
@@ -24,6 +26,8 @@ type FilterBarProps = {
   onManageTags: () => void
   onToggleBulkMode: () => void
   onViewModeChange: (value: 'list' | 'cards') => void
+  onEvolveSelected?: () => void
+  onImportPrompt?: (kind: 'darwin' | 'luban' | 'evosuite') => void
   t: TFunction
 }
 
@@ -39,6 +43,8 @@ const FilterBar = ({
   bulkMode,
   bulkSelectedCount,
   viewMode,
+  selectionCount = 0,
+  canEvolve = false,
   onSortChange,
   onSearchChange,
   onScopeFilterChange,
@@ -48,11 +54,15 @@ const FilterBar = ({
   onManageTags,
   onToggleBulkMode,
   onViewModeChange,
+  onEvolveSelected,
+  onImportPrompt,
   t,
 }: FilterBarProps) => {
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
   const [tagQuery, setTagQuery] = useState('')
   const tagMenuRef = useRef<HTMLDivElement | null>(null)
+  const [importMenuOpen, setImportMenuOpen] = useState(false)
+  const importMenuRef = useRef<HTMLDivElement | null>(null)
   const scopeOptions: { value: 'all' | 'global' | 'project'; label: string }[] = [
     { value: 'all', label: t('scope.all') },
     { value: 'global', label: t('scope.global') },
@@ -76,6 +86,17 @@ const FilterBar = ({
     document.addEventListener('mousedown', handlePointerDown)
     return () => document.removeEventListener('mousedown', handlePointerDown)
   }, [tagMenuOpen])
+
+  useEffect(() => {
+    if (!importMenuOpen) return
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!importMenuRef.current?.contains(event.target as Node)) {
+        setImportMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => document.removeEventListener('mousedown', handlePointerDown)
+  }, [importMenuOpen])
 
   return (
     <div className="filter-bar">
@@ -122,6 +143,73 @@ const FilterBar = ({
             ? t('bulk.selectedShort', { count: bulkSelectedCount })
             : t('bulk.manage')}
         </button>
+        <button
+          className={`btn btn-evolve${canEvolve ? ' active' : ''}`}
+          type="button"
+          onClick={onEvolveSelected}
+          disabled={!canEvolve}
+          title={
+            canEvolve
+              ? t('memory.evolution.buttonBadge', { count: selectionCount })
+              : t('memory.evolution.button')
+          }
+        >
+          <span className="evolve-icon">⭐</span>
+          {t('memory.evolution.button')}
+          {canEvolve ? <span className="badge">{selectionCount}</span> : null}
+        </button>
+        <div className="has-menu" ref={importMenuRef}>
+          <button
+            className="btn btn-import"
+            type="button"
+            onClick={() => setImportMenuOpen((open) => !open)}
+            aria-haspopup="menu"
+            aria-expanded={importMenuOpen}
+            title={t('memory.evolution.importPrompt')}
+          >
+            <span className="import-icon">🧬</span>
+            {t('memory.evolution.importPrompt')}
+            <ChevronDown size={12} />
+          </button>
+          {importMenuOpen ? (
+            <div className="menu" role="menu">
+              <button
+                type="button"
+                className="menu-item"
+                role="menuitem"
+                onClick={() => {
+                  onImportPrompt?.('darwin')
+                  setImportMenuOpen(false)
+                }}
+              >
+                {t('memory.evolution.promptDarwin')}
+              </button>
+              <button
+                type="button"
+                className="menu-item"
+                role="menuitem"
+                onClick={() => {
+                  onImportPrompt?.('luban')
+                  setImportMenuOpen(false)
+                }}
+              >
+                {t('memory.evolution.promptLuban')}
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-item"
+                role="menuitem"
+                onClick={() => {
+                  onImportPrompt?.('evosuite')
+                  setImportMenuOpen(false)
+                }}
+              >
+                {t('memory.evolution.promptEvosuite')}
+              </button>
+            </div>
+          ) : null}
+        </div>
         <div className="tag-filter-wrap" ref={tagMenuRef}>
           <button
             className={`btn btn-secondary tag-filter-btn${selectedCount > 0 ? ' active' : ''}`}

@@ -1,6 +1,7 @@
 import { memo, type PointerEvent } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
+  Brain,
   CircleCheck,
   ChevronLeft,
   Compass,
@@ -17,7 +18,7 @@ import type { TFunction } from 'i18next'
 type ManagementTab = 'tags' | 'tools' | 'updates'
 
 type HeaderProps = {
-  activeView: 'myskills' | 'explore' | 'detail' | 'settings' | 'manage'
+  activeView: 'myskills' | 'explore' | 'detail' | 'settings' | 'manage' | 'memory'
   managementTab: ManagementTab
   skillCount: number
   tagCount: number
@@ -33,6 +34,7 @@ type HeaderProps = {
   onOpenSettings: () => void
   onOpenUpdate: () => void
   onViewChange: (view: 'myskills' | 'explore' | 'manage') => void
+  onOpenMemory: () => void
   onManagementTabChange: (tab: ManagementTab) => void
   t: TFunction
 }
@@ -62,6 +64,7 @@ const Header = ({
   onOpenSettings,
   onOpenUpdate,
   onViewChange,
+  onOpenMemory,
   onManagementTabChange,
   t,
 }: HeaderProps) => (
@@ -191,6 +194,15 @@ const Header = ({
           <RefreshCw size={18} />
           <span>{t('manageTabs.updates')}</span>
           <em>{updateCount}</em>
+        </button>
+        <button
+          className={activeView === 'memory' ? 'active' : ''}
+          type="button"
+          onClick={onOpenMemory}
+          title={collapsed ? t('navMemory') : undefined}
+        >
+          <Brain size={18} />
+          <span>{t('navMemory')}</span>
         </button>
       </nav>
 

@@ -13,6 +13,7 @@ type SkillCardProps = {
   loading: boolean
   bulkMode: boolean
   bulkSelected: boolean
+  score?: number
   getGithubInfo: (url: string | null | undefined) => GithubInfo | null
   getSkillSourceLabel: (skill: ManagedSkill) => string
   formatRelative: (ms: number | null | undefined) => string
@@ -29,12 +30,19 @@ type SkillCardProps = {
   t: TFunction
 }
 
+const getScoreClass = (score: number): 'high' | 'mid' | 'low' => {
+  if (score >= 80) return 'high'
+  if (score >= 60) return 'mid'
+  return 'low'
+}
+
 const SkillCard = ({
   skill,
   installedTools,
   loading,
   bulkMode,
   bulkSelected,
+  score,
   getGithubInfo,
   getSkillSourceLabel,
   formatRelative,
@@ -140,6 +148,17 @@ const SkillCard = ({
 
         <div className="skill-updated">{formatRelative(skill.updated_at)}</div>
       </div>
+
+      {score !== undefined ? (
+        <div className="score-row" title={t('memory.evolution.scoreMeta')}>
+          <span className="score-label">⭐ {t('memory.evolution.scoreLabel')}</span>
+          <div className="score-bar" role="progressbar" aria-valuenow={score} aria-valuemin={0} aria-valuemax={100}>
+            <div className={`score-bar-fill ${getScoreClass(score)}`} style={{ width: `${Math.max(0, Math.min(100, score))}%` }} />
+          </div>
+          <span className="score-value">{score}</span>
+          <span className="score-meta">{t('memory.evolution.scoreMeta')}</span>
+        </div>
+      ) : null}
 
       <div className="skill-card-footer">
         <div className="skill-tools-block">

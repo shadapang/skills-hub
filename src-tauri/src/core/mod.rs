@@ -1,6 +1,8 @@
 pub mod auto_update;
 pub mod cache_cleanup;
 pub mod cancel_token;
+pub mod darwin_engine;
+pub mod evolution_factors;
 pub mod central_repo;
 pub mod content_hash;
 pub mod featured_skills;
@@ -8,6 +10,8 @@ pub mod git_fetcher;
 pub mod github_download;
 pub mod github_search;
 pub mod installer;
+pub mod luban;
+pub mod memory_store;
 pub mod network_proxy;
 pub mod onboarding;
 pub mod skill_files;
